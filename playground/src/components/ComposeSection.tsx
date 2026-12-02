@@ -1,4 +1,3 @@
-import type { CheckedState } from "@radix-ui/react-checkbox";
 import { Button } from "@shared-ui/components/button";
 import { Layers } from "lucide-react";
 import { useId } from "react";
@@ -21,6 +20,7 @@ import {
 	selectIsValidating,
 	validateAndCompose,
 } from "@/store/validation/validationSlice";
+import { createCheckedChangeHandler } from "@/utils/createCheckedChangeHandler";
 
 /**
  * The "Compose and Validate" icon button and its options button.
@@ -43,15 +43,14 @@ export function ComposeActions() {
 		dispatch(validateAndCompose());
 	};
 
-	const handleIncludeBuiltDependenciesChange = (checked: CheckedState) => {
-		const includeAction = setIncludeBuiltDependencies(checked === true);
-		dispatch(includeAction);
-	};
-
-	const handleMergeSharedDefinitionsChange = (checked: CheckedState) => {
-		const mergeAction = setMergeSharedDefinitions(checked === true);
-		dispatch(mergeAction);
-	};
+	const handleIncludeBuiltDependenciesChange = createCheckedChangeHandler(
+		dispatch,
+		setIncludeBuiltDependencies,
+	);
+	const handleMergeSharedDefinitionsChange = createCheckedChangeHandler(
+		dispatch,
+		setMergeSharedDefinitions,
+	);
 
 	let includeBuiltDependenciesTitle: string | undefined;
 	if (!hasBuiltDependenciesSchema) {

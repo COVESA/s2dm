@@ -1,4 +1,3 @@
-import type { CheckedState } from "@radix-ui/react-checkbox";
 import { useId } from "react";
 import {
 	type CheckboxOption,
@@ -13,6 +12,7 @@ import {
 	setPreserveQueryType,
 } from "@/store/deps/compose/composeSlice";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { createCheckedChangeHandler } from "@/utils/createCheckedChangeHandler";
 
 type BuildOptionsPopoverProps = {
 	disabled: boolean;
@@ -27,20 +27,18 @@ export function BuildOptionsPopover({ disabled }: BuildOptionsPopoverProps) {
 	);
 	const idPrefix = useId();
 
-	const handleAutoPrefixChange = (checked: CheckedState) => {
-		const autoPrefixAction = setAutoPrefix(checked === true);
-		dispatch(autoPrefixAction);
-	};
-
-	const handlePreserveQueryTypeChange = (checked: CheckedState) => {
-		const preserveQueryTypeAction = setPreserveQueryType(checked === true);
-		dispatch(preserveQueryTypeAction);
-	};
-
-	const handleMergeSharedDefinitionsChange = (checked: CheckedState) => {
-		const mergeAction = setDependenciesMergeSharedDefinitions(checked === true);
-		dispatch(mergeAction);
-	};
+	const handleAutoPrefixChange = createCheckedChangeHandler(
+		dispatch,
+		setAutoPrefix,
+	);
+	const handlePreserveQueryTypeChange = createCheckedChangeHandler(
+		dispatch,
+		setPreserveQueryType,
+	);
+	const handleMergeSharedDefinitionsChange = createCheckedChangeHandler(
+		dispatch,
+		setDependenciesMergeSharedDefinitions,
+	);
 
 	const buildOptions: CheckboxOption[] = [
 		{
