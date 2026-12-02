@@ -66,6 +66,8 @@ ErrorCode: TypeAlias = Literal[
     "DependencySourceError",
     "DependencyArtifactError",
     "DependencyUpstreamError",
+    "DownloadSourceError",
+    "DownloadUpstreamError",
     "ServerError",
 ]
 

@@ -32,6 +32,7 @@ from s2dm.deps.resolve.errors import (
     DependencySourceError,
     DependencyUpstreamError,
 )
+from s2dm.utils.download import DownloadSourceError, DownloadUpstreamError
 
 app = FastAPI(
     title="S2DM Export API",
@@ -187,6 +188,22 @@ def dependency_upstream_error_handler(_request: Request, exc: DependencyUpstream
     """Handle upstream dependency provider errors."""
     error_response = ErrorResponse(error="DependencyUpstreamError", message=str(exc), details=None)
     log.warning(f"Dependency upstream error: {exc}")
+    return JSONResponse(status_code=502, content=error_response.model_dump())
+
+
+@app.exception_handler(DownloadSourceError)
+def download_source_error_handler(_request: Request, exc: DownloadSourceError) -> JSONResponse:
+    """Handle user-fixable download errors."""
+    error_response = ErrorResponse(error="DownloadSourceError", message=str(exc), details=None)
+    log.warning(f"Download source error: {exc}")
+    return JSONResponse(status_code=422, content=error_response.model_dump())
+
+
+@app.exception_handler(DownloadUpstreamError)
+def download_upstream_error_handler(_request: Request, exc: DownloadUpstreamError) -> JSONResponse:
+    """Handle download errors caused by the server or the network."""
+    error_response = ErrorResponse(error="DownloadUpstreamError", message=str(exc), details=None)
+    log.warning(f"Download upstream error: {exc}")
     return JSONResponse(status_code=502, content=error_response.model_dump())
 
 

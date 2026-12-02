@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from graphql import build_schema
 from rdflib import Graph
 
@@ -24,6 +25,7 @@ from s2dm.exporters.sparql_queries import (
     run_query,
     run_query_from_file,
 )
+from s2dm.utils.download import DownloadSourceError, DownloadUpstreamError
 
 NS = "https://example.org/test#"
 PREFIX = "ns"
@@ -261,25 +263,34 @@ class TestDownloadRdfToTemp:
             assert result.suffix == ".ttl"
             result.unlink()
 
-    def test_request_failure_raises_runtime_error(self) -> None:
-        """Network failure raises RuntimeError."""
-        import requests as req
+    def test_request_failure_raises_upstream_error(self) -> None:
+        """Network failure raises DownloadUpstreamError."""
+        with (
+            patch("s2dm.utils.download.requests.get", side_effect=requests.RequestException("fail")),
+            pytest.raises(DownloadUpstreamError),
+        ):
+            download_rdf_to_temp("https://example.org/graph.ttl")
+
+    def test_access_failure_raises_source_error(self) -> None:
+        """A 404 reply raises DownloadSourceError."""
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock(side_effect=requests.HTTPError(response=MagicMock(status_code=404)))
 
         with (
-            patch("s2dm.utils.download.requests.get", side_effect=req.RequestException("fail")),
-            pytest.raises(RuntimeError, match="Failed to download RDF"),
+            patch("s2dm.utils.download.requests.get", return_value=mock_response),
+            pytest.raises(DownloadSourceError),
         ):
             download_rdf_to_temp("https://example.org/graph.ttl")
 
     def test_size_limit_respected(self) -> None:
-        """Files exceeding max_size_mb raise RuntimeError."""
+        """Files exceeding max_size_mb raise DownloadSourceError."""
         mock_response = MagicMock()
         mock_response.headers = {"content-length": str(60 * 1024 * 1024)}
         mock_response.raise_for_status = MagicMock()
 
         with (
             patch("s2dm.utils.download.requests.get", return_value=mock_response),
-            pytest.raises(RuntimeError, match="RDF file too large"),
+            pytest.raises(DownloadSourceError),
         ):
             download_rdf_to_temp("https://example.org/graph.ttl", max_size_mb=50)
 

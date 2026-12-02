@@ -290,6 +290,13 @@ def _failed_response(status_code: int) -> Mock:
     return response
 
 
+def _oversized_response() -> Mock:
+    response = Mock()
+    response.raise_for_status = Mock()
+    response.headers = {"content-length": str(20 * 1024 * 1024)}
+    return response
+
+
 def _page_link(page: int) -> dict[str, str]:
     return {"url": f"{GITHUB_RELEASES_URL}?per_page={RELEASES_PAGE_SIZE}&page={page}"}
 
@@ -427,6 +434,25 @@ def test_list_releases_maps_server_failure_to_upstream_error() -> None:
         pytest.raises(DependencyUpstreamError),
     ):
         list_releases("https://github.com/owner/repo", 1, None)
+
+
+@pytest.mark.parametrize(
+    ("response", "expected_error"),
+    [
+        (_failed_response(404), DependencySourceError),
+        (_failed_response(500), DependencyUpstreamError),
+        (_oversized_response(), DependencySourceError),
+    ],
+    ids=["not-found", "server-failure", "too-large"],
+)
+def test_resolve_release_asset_maps_download_failure(response: Mock, expected_error: type[Exception]) -> None:
+    with (
+        patch("s2dm.utils.download.requests.get", return_value=response),
+        pytest.raises(expected_error) as error_info,
+    ):
+        RemoteResolver().resolve_release_asset("https://github.com/owner/repo", "v1.0.0", SCHEMA_FILENAME)
+
+    assert type(error_info.value) is expected_error
 
 
 @pytest.mark.parametrize("asset_name", ["../schema.graphql", "nested/schema.graphql", "nested\\schema.zip", ".."])
