@@ -117,14 +117,6 @@ def file_not_found_handler(request: Request, exc: FileNotFoundError) -> JSONResp
     return JSONResponse(status_code=400, content=error_response.model_dump())
 
 
-@app.exception_handler(RuntimeError)
-def runtime_error_handler(request: Request, exc: RuntimeError) -> JSONResponse:
-    """Handle runtime errors (e.g., URL download failures)."""
-    error_response = ErrorResponse(error="RuntimeError", message="A runtime error occurred", details=None)
-    log.warning(f"Runtime error: {exc}")
-    return JSONResponse(status_code=400, content=error_response.model_dump())
-
-
 @app.exception_handler(ValueError)
 def value_error_handler(request: Request, exc: ValueError) -> JSONResponse:
     """Handle validation errors."""

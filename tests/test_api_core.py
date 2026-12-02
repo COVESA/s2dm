@@ -137,14 +137,17 @@ class TestExceptionHandlers:
         data = response.json()
         assert data["error"] == "FileNotFound"
 
-    def test_runtime_error_returns_400(self, test_client: TestClient) -> None:
-        """RuntimeError is mapped to 400."""
-        with patch("s2dm.api.routes.avro.load_validated_schema", side_effect=RuntimeError("download failed")):
-            response = test_client.post("/api/v1/export/avro/schema", json=self._valid_avro_request())
+    def test_runtime_error_returns_500(self) -> None:
+        """RuntimeError is mapped to 500."""
+        with (
+            patch("s2dm.api.routes.avro.load_validated_schema", side_effect=RuntimeError("server failure")),
+            TestClient(app, raise_server_exceptions=False) as non_raising_client,
+        ):
+            response = non_raising_client.post("/api/v1/export/avro/schema", json=self._valid_avro_request())
 
-        assert response.status_code == 400
+        assert response.status_code == 500
         data = response.json()
-        assert data["error"] == "RuntimeError"
+        assert data["error"] == "ServerError"
 
     def test_schema_url_access_failure_returns_422(self, test_client: TestClient) -> None:
         """A schema URL that the server rejects is mapped to 422 DownloadSourceError."""
