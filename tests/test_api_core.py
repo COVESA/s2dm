@@ -192,3 +192,19 @@ class TestExceptionHandlers:
         assert response.status_code == 500
         data = response.json()
         assert data["error"] == "ServerError"
+
+    def test_unhandled_exception_reply_carries_cors_headers(self) -> None:
+        """The 500 reply carries the CORS headers for an allowed origin."""
+        origin = "http://localhost:5173"
+        with (
+            patch("s2dm.api.routes.avro.load_validated_schema", side_effect=Exception("unexpected")),
+            TestClient(app, raise_server_exceptions=False) as non_raising_client,
+        ):
+            response = non_raising_client.post(
+                "/api/v1/export/avro/schema",
+                json=self._valid_avro_request(),
+                headers={"Origin": origin},
+            )
+
+        assert response.status_code == 500
+        assert response.headers["access-control-allow-origin"] == origin

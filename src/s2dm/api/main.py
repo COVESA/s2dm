@@ -1,6 +1,8 @@
 """S2DM Export REST API application."""
 
-from fastapi import FastAPI, Request
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -39,6 +41,32 @@ app = FastAPI(
     redoc_url="/api/v1/redoc",
     openapi_url="/api/v1/capabilities",
 )
+
+
+@app.middleware("http")
+async def unexpected_error_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Handle unexpected errors.
+
+    The middleware is registered before the CORS middleware. The CORS middleware wraps it.
+    The 500 reply therefore carries the CORS headers.
+
+    Args:
+        request: The incoming request.
+        call_next: The next handler in the stack.
+
+    Returns:
+        The reply of the next handler, or a 500 reply when that handler raises.
+    """
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        error_response = ErrorResponse(error="ServerError", message="An internal server error occurred", details=None)
+        log.error(f"Unhandled exception: {exc}", exc_info=True)
+        return JSONResponse(status_code=500, content=error_response.model_dump())
+
 
 # FIXME: In production, CORS should be configured more restrictively to allow only trusted origins.
 app.add_middleware(
@@ -160,14 +188,6 @@ def dependency_upstream_error_handler(_request: Request, exc: DependencyUpstream
     error_response = ErrorResponse(error="DependencyUpstreamError", message=str(exc), details=None)
     log.warning(f"Dependency upstream error: {exc}")
     return JSONResponse(status_code=502, content=error_response.model_dump())
-
-
-@app.exception_handler(Exception)
-def general_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Handle unexpected errors."""
-    error_response = ErrorResponse(error="ServerError", message="An internal server error occurred", details=None)
-    log.error(f"Unhandled exception: {exc}", exc_info=True)
-    return JSONResponse(status_code=500, content=error_response.model_dump())
 
 
 @app.get("/api/v1/health")
