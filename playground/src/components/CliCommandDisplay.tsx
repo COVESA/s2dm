@@ -1,6 +1,5 @@
-import { Button } from "@shared-ui/components/button";
-import { Check, Copy, ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { CopyButton } from "@shared-ui/components/copy-button";
+import { ExternalLink } from "lucide-react";
 import { selectExporterByEndpoint } from "@/store/capabilities/capabilitiesSlice";
 import { selectHasComposedDependenciesSchema } from "@/store/deps/compose/composeSlice";
 import {
@@ -20,7 +19,6 @@ type CliCommandDisplayProps =
 	| { type: "compose" };
 
 export function CliCommandDisplay(props: CliCommandDisplayProps) {
-	const [copied, setCopied] = useState(false);
 	const schemas = useAppSelector(selectSourceFiles);
 	const includeBuiltDependencies = useAppSelector(
 		selectIncludeBuiltDependencies,
@@ -69,32 +67,6 @@ export function CliCommandDisplay(props: CliCommandDisplayProps) {
 		command = buildComposeCommand(schemas, hasBuiltDependenciesSchema);
 	}
 
-	const handleCopy = async () => {
-		try {
-			await navigator.clipboard.writeText(command || "");
-			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
-		} catch {
-			const textarea = document.createElement("textarea");
-			textarea.value = command || "";
-			textarea.style.position = "fixed";
-			textarea.style.opacity = "0";
-			document.body.appendChild(textarea);
-			textarea.select();
-			document.execCommand("copy");
-			document.body.removeChild(textarea);
-			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
-		}
-	};
-
-	let buttonIcon: React.ReactNode;
-	if (copied) {
-		buttonIcon = <Check className="h-4 w-4 text-green-600" />;
-	} else {
-		buttonIcon = <Copy className="h-4 w-4" />;
-	}
-
 	return (
 		<div className="space-y-2">
 			{command && (
@@ -102,14 +74,7 @@ export function CliCommandDisplay(props: CliCommandDisplayProps) {
 					<pre className="font-mono text-sm bg-muted p-3 rounded-md overflow-x-auto flex-1">
 						{command}
 					</pre>
-					<Button
-						variant="ghost"
-						size="icon"
-						onClick={handleCopy}
-						title={copied ? "Copied!" : "Copy command"}
-					>
-						{buttonIcon}
-					</Button>
+					<CopyButton text={command} label={"Copy command"} />
 				</div>
 			)}
 			<a
