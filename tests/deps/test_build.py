@@ -241,9 +241,13 @@ def _write_auto_prefixed_schema_content(dependency_schema_contents: list[Depende
     return "\n".join(schema_path.read_text(encoding="utf-8") for schema_path in schema_paths)
 
 
-def test_directives_only_dependency_composes_with_type_bearing_dependency() -> None:
-    directives_only_schema = """
+def test_shared_definitions_only_dependency_composes_with_type_bearing_dependency() -> None:
+    shared_definitions_schema = """
         directive @metadata(comment: String) on FIELD_DEFINITION
+        enum Color {
+            RED
+            BLUE
+        }
     """
     body_schema = """
         type Query {
@@ -255,8 +259,8 @@ def test_directives_only_dependency_composes_with_type_bearing_dependency() -> N
     """
     dependency_schema_contents = [
         DependencySchemaInput(
-            schema_content=directives_only_schema,
-            metadata=DependencyMetadata(name="DirectivesModel", id="urn:test:directives", version="1.0.0"),
+            schema_content=shared_definitions_schema,
+            metadata=DependencyMetadata(name="SharedModel", id="urn:test:shared", version="1.0.0"),
         ),
         DependencySchemaInput(
             schema_content=body_schema,
@@ -275,46 +279,6 @@ def test_directives_only_dependency_composes_with_type_bearing_dependency() -> N
     )
 
     assert "directive @metadata(comment: String) on FIELD_DEFINITION" in composed_schema
-    assert "type Body" in composed_schema
-
-
-def test_directive_and_enums_only_dependency_composes_with_type_bearing_dependency() -> None:
-    directive_and_enums_schema = """
-        directive @metadata(comment: String) on FIELD_DEFINITION
-        enum Color {
-            RED
-            BLUE
-        }
-    """
-    body_schema = """
-        type Query {
-            body: Body
-        }
-        type Body {
-            color: String
-        }
-    """
-    dependency_schema_contents = [
-        DependencySchemaInput(
-            schema_content=directive_and_enums_schema,
-            metadata=DependencyMetadata(name="EnumsModel", id="urn:test:enums", version="1.0.0"),
-        ),
-        DependencySchemaInput(
-            schema_content=body_schema,
-            metadata=DependencyMetadata(name="BodyModel", id="urn:test:body", version="1.0.0"),
-        ),
-    ]
-
-    schema_paths = prepare_dependency_schemas_for_composition(dependency_schema_contents, auto_prefix=False)
-
-    composed_schema = compose_schemas_to_string(
-        schemas=schema_paths,
-        root_type=None,
-        selection_query=None,
-        naming_config=None,
-        expanded_instances=False,
-    )
-
     assert "enum Color" in composed_schema
     assert "RED" in composed_schema
     assert "type Body" in composed_schema

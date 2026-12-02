@@ -302,8 +302,14 @@ def _page_link(page: int) -> dict[str, str]:
 
 
 def test_list_releases_returns_candidate_assets() -> None:
+    latest_release = _github_release("v3", [])
+    latest_release["assets"] = [
+        {**_github_asset(SCHEMA_FILENAME), "size": 2242042},
+        {**_github_asset(METADATA_FILENAME), "size": 117},
+        {**_github_asset("bundle.zip"), "size": 1536},
+    ]
     releases = [
-        _github_release("v3", [SCHEMA_FILENAME, METADATA_FILENAME, "bundle.zip"]),
+        latest_release,
         _github_release("v2", ["release.tar.gz", "notes.txt"], prerelease=True),
         _github_release("v1", []),
     ]
@@ -321,27 +327,9 @@ def test_list_releases_returns_candidate_assets() -> None:
     assert [release.tag for release in page.releases] == ["v3", "v2", "v1"]
     assert [release.prerelease for release in page.releases] == [False, True, False]
     assert [release.candidate_assets for release in page.releases] == [
-        [ReleaseAsset(name=SCHEMA_FILENAME, size=1), ReleaseAsset(name="bundle.zip", size=1)],
+        [ReleaseAsset(name=SCHEMA_FILENAME, size=2242042), ReleaseAsset(name="bundle.zip", size=1536)],
         [ReleaseAsset(name="release.tar.gz", size=1)],
         [],
-    ]
-
-
-def test_list_releases_keeps_asset_sizes() -> None:
-    release = _github_release("v1", [])
-    release["assets"] = [
-        {**_github_asset(METADATA_FILENAME), "size": 117},
-        {**_github_asset(SCHEMA_FILENAME), "size": 2242042},
-        {**_github_asset("model.zip"), "size": 1536},
-    ]
-    response = _releases_response([release], {})
-
-    with patch("s2dm.deps.resolve.providers.github_release_provider.requests.get", return_value=response):
-        page = list_releases("https://github.com/owner/repo", 1, None)
-
-    assert page.releases[0].candidate_assets == [
-        ReleaseAsset(name=SCHEMA_FILENAME, size=2242042),
-        ReleaseAsset(name="model.zip", size=1536),
     ]
 
 
