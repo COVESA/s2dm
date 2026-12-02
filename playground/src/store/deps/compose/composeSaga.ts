@@ -6,6 +6,7 @@ import {
 	composeDependenciesFailure,
 	composeDependenciesSuccess,
 	selectAutoPrefix,
+	selectDependenciesMergeSharedDefinitions,
 	selectPreserveQueryType,
 } from "@/store/deps/compose/composeSlice";
 import { getErrorMessage } from "@/utils/getErrorMessage";
@@ -16,10 +17,14 @@ function* composeDependenciesWorker() {
 	try {
 		const autoPrefix: boolean = yield select(selectAutoPrefix);
 		const preserveQueryType: boolean = yield select(selectPreserveQueryType);
+		const mergeSharedDefinitions: boolean = yield select(
+			selectDependenciesMergeSharedDefinitions,
+		);
 		const composedSchema: string = yield call(
 			composeDependenciesRequest,
 			autoPrefix,
 			preserveQueryType,
+			mergeSharedDefinitions,
 		);
 		yield put(composeDependenciesSuccess(composedSchema));
 		yield delay(COMPOSE_MESSAGE_DISMISS_MS);

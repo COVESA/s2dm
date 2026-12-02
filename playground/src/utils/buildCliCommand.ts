@@ -10,6 +10,7 @@ import type { ImportedFile } from "@/types/importedFile";
 export function buildComposeCommand(
 	schemas: ImportedFile[],
 	includeBuiltDependencies: boolean,
+	mergeSharedDefinitions: boolean,
 ): string | null {
 	if (schemas.length === 0) {
 		return null;
@@ -27,6 +28,10 @@ export function buildComposeCommand(
 
 	if (includeBuiltDependencies) {
 		parts.push(`--schema ${BUILT_DEPENDENCIES_SCHEMA_FILENAME}`);
+	}
+
+	if (mergeSharedDefinitions) {
+		parts.push("--merge-shared-definitions");
 	}
 
 	return parts.join(" ");

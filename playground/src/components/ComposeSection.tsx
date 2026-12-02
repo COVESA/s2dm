@@ -12,8 +12,10 @@ import { selectExploringDependencyId } from "@/store/exploration/explorationSlic
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
 	selectIncludeBuiltDependencies,
+	selectMergeSharedDefinitions,
 	selectSourceFiles,
 	setIncludeBuiltDependencies,
+	setMergeSharedDefinitions,
 } from "@/store/schema/schemaSlice";
 import {
 	selectIsValidating,
@@ -31,6 +33,7 @@ export function ComposeActions() {
 	const includeBuiltDependencies = useAppSelector(
 		selectIncludeBuiltDependencies,
 	);
+	const mergeSharedDefinitions = useAppSelector(selectMergeSharedDefinitions);
 	const isValidating = useAppSelector(selectIsValidating);
 	const exploringDependencyId = useAppSelector(selectExploringDependencyId);
 	const isExploringDependency = exploringDependencyId !== null;
@@ -43,6 +46,11 @@ export function ComposeActions() {
 	const handleIncludeBuiltDependenciesChange = (checked: CheckedState) => {
 		const includeAction = setIncludeBuiltDependencies(checked === true);
 		dispatch(includeAction);
+	};
+
+	const handleMergeSharedDefinitionsChange = (checked: CheckedState) => {
+		const mergeAction = setMergeSharedDefinitions(checked === true);
+		dispatch(mergeAction);
 	};
 
 	let includeBuiltDependenciesTitle: string | undefined;
@@ -59,6 +67,14 @@ export function ComposeActions() {
 			checked: includeBuiltDependencies,
 			disabled: !hasBuiltDependenciesSchema,
 			onCheckedChange: handleIncludeBuiltDependenciesChange,
+		},
+		{
+			id: `${idPrefix}-merge-shared-definitions`,
+			label: "Merge shared definitions",
+			title:
+				"Keep the most complete declaration of shared directives, scalars and enums",
+			checked: mergeSharedDefinitions,
+			onCheckedChange: handleMergeSharedDefinitionsChange,
 		},
 	];
 
