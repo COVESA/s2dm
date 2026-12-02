@@ -1,8 +1,10 @@
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from s2dm.deps import DEPENDENCY_LOCK_FILENAME
+from s2dm.deps.helpers import get_dependency_config_path
 from s2dm.deps.resolve.common import METADATA_FILENAME, SCHEMA_FILENAME, VENDOR_DIRECTORY
 from tests.api_deps.conftest import DependenciesConfigPayloadFactory, DependencySourceFactory
 from tests.deps.helpers import file_sha256, write_dependency_lock, write_metadata_file
@@ -147,6 +149,26 @@ class TestDependenciesStatusRoute:
 
         cached_schema_path = api_workspace / VENDOR_DIRECTORY / "DemoDependency" / "1.0.0" / SCHEMA_FILENAME
         cached_schema_path.unlink()
+
+        response = test_client.get("/api/v1/deps/status")
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "invalid"}
+
+    @pytest.mark.parametrize(
+        "config_text",
+        ["dependencies: invalid\n", "dependencies: [\n", "- dependency\n"],
+        ids=["wrong-field", "invalid-yaml", "list-root"],
+    )
+    def test_get_dependencies_status_with_broken_config_returns_invalid(
+        self,
+        test_client: TestClient,
+        api_workspace: Path,
+        config_text: str,
+    ) -> None:
+        config_path = get_dependency_config_path(api_workspace)
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(config_text, encoding="utf-8")
 
         response = test_client.get("/api/v1/deps/status")
 

@@ -180,7 +180,10 @@ def load_api_release(request: LoadReleaseRequest) -> LoadReleaseResponse:
 def _load_api_resolver_context(warning_collector: WarningCollector | None = None) -> ResolverContext:
     api_workspace = get_api_workspace()
     identity_path = get_dependency_identity_path(api_workspace)
-    identity_config = load_dependency_identity_config(identity_path)
+    try:
+        identity_config = load_dependency_identity_config(identity_path)
+    except ValueError as error:
+        raise DependencyConfigError(str(error)) from error
     return build_resolver_context(identity_config, warning_collector=warning_collector)
 
 
@@ -234,7 +237,7 @@ def _load_stored_dependency_config(api_workspace: Path) -> DependencyConfig:
 def _load_dependency_config_file(config_path: Path) -> DependencyConfig:
     try:
         return load_dependency_config(config_path)
-    except ValidationError as error:
+    except ValueError as error:
         raise DependencyConfigError(str(error)) from error
 
 

@@ -2,9 +2,8 @@ import re
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated
 
-import yaml
 from pydantic import AfterValidator
 
 
@@ -58,15 +57,3 @@ def create_absolute_path_validator(value_label: str) -> AfterValidator:
     """Create a pydantic validator for absolute paths with a contextual label."""
     validator: Callable[[Path], Path] = partial(validate_absolute_path, value_label=value_label)
     return AfterValidator(validator)
-
-
-def load_yaml_mapping(path: Path, root_label: str) -> dict[str, Any]:
-    """Load a YAML file whose root value must be a mapping."""
-    raw: Any
-    with path.open("r", encoding="utf-8") as file_handle:
-        raw = yaml.safe_load(file_handle)
-
-    if not isinstance(raw, dict):
-        raise TypeError(f"{root_label} must be a valid mapping (YAML object), got {type(raw).__name__}")
-
-    return cast(dict[str, Any], raw)

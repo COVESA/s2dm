@@ -3,7 +3,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from s2dm.deps.models.common import RequiredString, load_yaml_mapping
+from s2dm.deps.models.common import RequiredString
+from s2dm.utils.pydantic_file import read_yaml_model
 
 
 class RemoteIdentityEntry(BaseModel):
@@ -54,5 +55,4 @@ class RemoteIdentityConfig(BaseModel):
     @classmethod
     def load(cls, path: Path) -> "RemoteIdentityConfig":
         """Load dependency identities from a YAML file."""
-        mapping = load_yaml_mapping(path, "Dependency identity root")
-        return cls.model_validate(mapping)
+        return read_yaml_model(path, cls)
