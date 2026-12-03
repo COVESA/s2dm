@@ -642,6 +642,30 @@ class TestAdvancedFeatures:
         transport_def = schema["$defs"]["Transport"]
         assert "oneOf" in transport_def
 
+    def test_field_unit_argument(self) -> None:
+        schema_str = '''
+            enum VelocityUnit {
+                """Kilometer per Hour | UCUM: km.h-1"""
+                KILOM_PER_HR
+                MI_PER_HR
+            }
+
+            type Query { vehicle: Vehicle }
+            type Vehicle {
+                speed(unit: VelocityUnit = KILOM_PER_HR): Float
+                maxSpeed(unit: VelocityUnit = MI_PER_HR): Float
+                unassignedSpeed(unit: VelocityUnit): Float
+            }
+        '''
+        graphql_schema = build_schema(schema_str)
+        result = transform(graphql_schema)
+        schema = json.loads(result)
+
+        vehicle_props = schema["$defs"]["Vehicle"]["properties"]
+        assert vehicle_props["speed"]["x-unit"] == "VelocityUnit.KILOM_PER_HR: Kilometer per Hour | UCUM: km.h-1"
+        assert vehicle_props["maxSpeed"]["x-unit"] == "VelocityUnit.MI_PER_HR"
+        assert "x-unit" not in vehicle_props["unassignedSpeed"]
+
 
 class TestInstanceTagHandling:
     def test_instance_tag_objects_are_included_in_schema(self) -> None:
