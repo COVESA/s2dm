@@ -8,6 +8,7 @@ from graphql import (
     GraphQLSchema,
     GraphQLType,
     GraphQLUnionType,
+    Undefined,
     get_named_type,
     is_enum_type,
     is_interface_type,
@@ -23,7 +24,7 @@ from s2dm.constants.directive import Directive, DirectiveArgument
 from s2dm.exporters.utils.annotated_schema import TypeMetadata
 from s2dm.exporters.utils.directive import get_directive_arguments, has_given_directive
 from s2dm.exporters.utils.extraction import get_all_named_types
-from s2dm.exporters.utils.field import get_cardinality
+from s2dm.exporters.utils.field import get_argument_or_input_field_default, get_cardinality
 from s2dm.exporters.utils.graphql_type import is_root_type
 
 GRAPHQL_SCALAR_TO_JSON_SCHEMA = {
@@ -266,6 +267,18 @@ class JsonSchemaTransformer:
 
         if field.description:
             definition["description"] = field.description
+
+        unit_arg = field.args.get("unit")
+        if unit_arg is not None:
+            default_unit = get_argument_or_input_field_default(unit_arg)
+            if default_unit is not None and default_unit is not Undefined:
+                unit_symbol = str(default_unit)
+                unit_type = get_named_type(unit_arg.type)
+                enum_value = unit_type.values.get(unit_symbol) if isinstance(unit_type, GraphQLEnumType) else None
+                if enum_value and enum_value.description:
+                    definition["x-unit"] = f"{unit_type.name}.{unit_symbol}: {enum_value.description}"
+                else:
+                    definition["x-unit"] = f"{unit_type.name}.{unit_symbol}"
 
         if hasattr(field, "ast_node") and field.ast_node and field.ast_node.directives:
             directive_result = self.process_directives(field, field_type)
