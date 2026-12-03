@@ -1,3 +1,5 @@
+import { Button } from "@shared-ui/components/button";
+import { cn } from "@shared-ui/utils/cn";
 import {
 	PanelLeftClose,
 	PanelLeftOpen,
@@ -5,8 +7,10 @@ import {
 	PanelRightOpen,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/utils/cn";
+
+// Room below the content of a side pane, so the collapse button over its bottom
+// corner does not cover the last item.
+export const PANE_BOTTOM_PADDING = "pb-14";
 
 type PaneProps = {
 	children: React.ReactNode;

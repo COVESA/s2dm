@@ -2,7 +2,7 @@ import re
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast, overload
+from typing import Any, overload
 
 from ariadne import load_schema_from_path
 from graphql import (
@@ -23,7 +23,6 @@ from graphql import (
     is_interface_type,
     is_object_type,
     is_union_type,
-    parse,
     print_schema,
 )
 from graphql import validate as graphql_validate
@@ -53,8 +52,17 @@ from s2dm.exporters.utils.graphql_type import is_introspection_or_root_type, is_
 from s2dm.exporters.utils.instance_tag import expand_instances_in_schema, is_valid_instance_tag_field
 from s2dm.exporters.utils.naming import apply_naming_to_schema, convert_name, load_naming_config
 from s2dm.exporters.utils.naming_config import ContextType, ElementType, NamingConventionConfig, get_case_for_element
+from s2dm.exporters.utils.pick import (
+    apply_picks,
+    extract_and_validate_picks,
+    parse_selection_query,
+    picked_directive_names,
+    picked_type_names,
+)
 from s2dm.exporters.utils.violations import ConstraintViolation, Severity
+from s2dm.ledger import Ledger, annotate_schema_with_ledger
 from s2dm.tools.constraint_checker import ConstraintChecker
+from s2dm.utils.compose import SchemaDefinition, SharedDefinitionResolver
 from s2dm.utils.download import download_url_to_temp
 
 SourceMapValueResolver = Callable[[Path, str], str]
@@ -122,9 +130,10 @@ def build_schema_str_with_optional_source_map(
     naming_config: NamingConventionConfig | None = None,
     source_map_value_resolver: SourceMapValueResolver | None = None,
     schema_selection_resolver: SchemaSelectionResolver | None = None,
+    merge_shared_definitions: bool = False,
 ) -> tuple[str, dict[str, str]]:
     """Build a GraphQL schema from a file or folder, returning also a source map."""
-    schema_str = ""
+    schema_definitions: list[SchemaDefinition] = []
     source_map: dict[str, str] = {}
 
     type_case = get_case_for_element(ElementType.TYPE, ContextType.OBJECT, naming_config) if naming_config else None
@@ -135,14 +144,46 @@ def build_schema_str_with_optional_source_map(
             selection_document = schema_selection_resolver(graphql_file)
             if selection_document is not None:
                 content = select_schema_content(content, selection_document)
-        schema_str += content + "\n"
+
+        schema_definition = SchemaDefinition(content=content, source_label=graphql_file.name)
+        schema_definitions.append(schema_definition)
+
         if source_map_value_resolver is not None:
             type_names = _extract_type_names_from_content(content)
             for type_name in type_names:
                 transformed_name = convert_name(type_name, type_case) if type_case else type_name
                 source_map[transformed_name] = source_map_value_resolver(graphql_file, type_name)
 
+    resolved_schema_definitions = _resolve_shared_schema_definitions(schema_definitions, merge_shared_definitions)
+    schema_str = "\n".join(schema_definition.content for schema_definition in resolved_schema_definitions)
+    if schema_str:
+        schema_str += "\n"
+
     return schema_str, source_map
+
+
+def _resolve_shared_schema_definitions(
+    schema_definitions: list[SchemaDefinition],
+    merge_shared_definitions: bool,
+) -> list[SchemaDefinition]:
+    if len(schema_definitions) < 2:
+        return schema_definitions
+
+    resolver = SharedDefinitionResolver(schema_definitions, merge_shared_definitions=merge_shared_definitions)
+    conflict_messages = resolver.conflict_messages()
+    if conflict_messages:
+        raise ValueError("\n".join(conflict_messages))
+
+    resolved_schema_definitions: list[SchemaDefinition] = []
+    resolved_definitions_sdl = resolver.resolved_definitions_sdl()
+    if resolved_definitions_sdl:
+        resolved_schema_definitions.append(
+            SchemaDefinition(content=resolved_definitions_sdl, source_label="shared definitions")
+        )
+
+    type_only_schema_definitions = resolver.schema_definitions_without_shared_definitions()
+    resolved_schema_definitions.extend(type_only_schema_definitions)
+    return resolved_schema_definitions
 
 
 def build_schema_str(graphql_schema_paths: list[Path]) -> str:
@@ -174,6 +215,7 @@ def load_schema_with_source_map(
     naming_config: NamingConventionConfig | None = None,
     source_map_value_resolver: SourceMapValueResolver | None = None,
     schema_selection_resolver: SchemaSelectionResolver | None = None,
+    merge_shared_definitions: bool = False,
 ) -> tuple[GraphQLSchema, dict[str, str]]:
     """Load and build a GraphQL schema from files or folders, returning schema and source map."""
     schema_str, source_map = build_schema_str_with_optional_source_map(
@@ -181,6 +223,7 @@ def load_schema_with_source_map(
         naming_config=naming_config,
         source_map_value_resolver=source_map_value_resolver or _default_source_map_value_resolver,
         schema_selection_resolver=schema_selection_resolver,
+        merge_shared_definitions=merge_shared_definitions,
     )
     schema = build_schema_with_query(schema_str)
     return schema, source_map
@@ -309,8 +352,35 @@ def print_schema_with_directives_preserved(schema: GraphQLSchema, source_map: di
                 existing_directives.append(f'@reference(source: "{source_filename}")')
                 directive_map[type_name] = existing_directives
 
-    base_schema = print_schema(schema)
+    base_schema = _print_schema_without_empty_query_type(schema)
     return add_directives_to_schema(base_schema, directive_map)
+
+
+def _print_schema_without_empty_query_type(schema: GraphQLSchema) -> str:
+    """Print the schema, leaving out a query root that was left with no fields.
+
+    Selecting only definitions leaves nothing on the query root, and an object type with no
+    fields is invalid. The remaining definitions compose into a model that has one. The root is
+    dropped before printing rather than after, so its description and the schema block naming it
+    go with it. The schema description goes as well. GraphQL allows it only on that schema block.
+
+    Args:
+        schema: The schema to print.
+
+    Returns:
+        The printed schema, without an empty query root.
+    """
+    query_type = schema.query_type
+    if query_type is None or query_type.fields:
+        return print_schema(schema)
+
+    remaining_types = [
+        type_definition
+        for type_name, type_definition in schema.type_map.items()
+        if type_definition is not query_type and not is_introspection_type(type_name)
+    ]
+    rootless_schema = GraphQLSchema(types=remaining_types, directives=schema.directives)
+    return print_schema(rootless_schema)
 
 
 def compose_schemas_to_string(
@@ -321,12 +391,15 @@ def compose_schemas_to_string(
     expanded_instances: bool,
     source_map_value_resolver: SourceMapValueResolver | None = None,
     schema_selection_resolver: SchemaSelectionResolver | None = None,
+    merge_shared_definitions: bool = False,
+    ledger: Ledger | None = None,
 ) -> str:
     """Compose schema files into a single GraphQL schema string with optional filtering and naming transforms."""
     graphql_schema, source_map = load_schema_with_source_map(
         schemas,
         source_map_value_resolver=source_map_value_resolver,
         schema_selection_resolver=schema_selection_resolver,
+        merge_shared_definitions=merge_shared_definitions,
     )
     schema_errors = check_correct_schema(graphql_schema)
     if schema_errors:
@@ -334,7 +407,7 @@ def compose_schemas_to_string(
 
     query_document = None
     if selection_query:
-        query_document = parse(selection_query.read_text())
+        query_document = parse_selection_query(selection_query.read_text())
 
     naming_config_dict = load_naming_config(naming_config)
     annotated_schema = process_schema(
@@ -345,6 +418,8 @@ def compose_schemas_to_string(
         root_type=root_type,
         expanded_instances=expanded_instances,
     )
+    if ledger is not None:
+        annotate_schema_with_ledger(annotated_schema.schema, ledger)
     return print_schema_with_directives_preserved(annotated_schema.schema, source_map)
 
 
@@ -460,15 +535,14 @@ def get_referenced_types(
         referenced.add(type_def)
 
         if is_object_type(type_def):
-            object_type = cast(GraphQLObjectType, type_def)
-            if not has_given_directive(object_type, Directive.INSTANCE_TAG) or include_instance_tag_fields:
-                visit_object_type(object_type)
+            if not has_given_directive(type_def, Directive.INSTANCE_TAG) or include_instance_tag_fields:
+                visit_object_type(type_def)
         elif is_interface_type(type_def):
-            visit_interface_type(cast(GraphQLInterfaceType, type_def))
+            visit_interface_type(type_def)
         elif is_union_type(type_def):
-            visit_union_type(cast(GraphQLUnionType, type_def))
+            visit_union_type(type_def)
         elif is_input_object_type(type_def):
-            visit_input_object_type(cast(GraphQLInputObjectType, type_def))
+            visit_input_object_type(type_def)
         # Scalar and enum types don't reference other types
 
     def visit_object_type(obj_type: GraphQLObjectType) -> None:
@@ -532,7 +606,9 @@ def prune_schema_using_query_selection(
     if not schema.query_type:
         raise ValueError("Schema has no query type defined")
 
-    _validate_schema(schema, document)
+    stripped_document, picked = extract_and_validate_picks(schema, document)
+
+    _validate_schema(schema, stripped_document)
 
     fields_to_keep: dict[str, set[str]] = {}
     types_to_keep: set[str] = set()
@@ -557,8 +633,7 @@ def prune_schema_using_query_selection(
         if not type_def or not is_input_object_type(type_def):
             return
 
-        input_obj_type = cast(GraphQLInputObjectType, type_def)
-        for field in input_obj_type.fields.values():
+        for field in type_def.fields.values():
             field_type = get_named_type(field.type)
             traverse_input_type_dependencies(field_type.name)
 
@@ -581,8 +656,7 @@ def prune_schema_using_query_selection(
         directives = collect_ast_directives(type_obj.ast_node)
 
         if is_object_type(type_obj) or is_interface_type(type_obj) or is_input_object_type(type_obj):
-            composite_type = cast(GraphQLObjectType | GraphQLInterfaceType | GraphQLInputObjectType, type_obj)
-            for field in composite_type.fields.values():
+            for field in type_obj.fields.values():
                 directives |= collect_ast_directives(field.ast_node)
 
         if isinstance(type_obj, GraphQLEnumType):
@@ -604,6 +678,12 @@ def prune_schema_using_query_selection(
             argument_type = get_named_type(argument.type)
             traverse_input_type_dependencies(argument_type.name)
 
+    def inline_fragment_type_name(fragment: InlineFragmentNode, enclosing_type_name: str) -> str:
+        """Return the type a fragment selects from; a fragment without a type condition uses the enclosing type."""
+        if fragment.type_condition is None:
+            return enclosing_type_name
+        return fragment.type_condition.name.value
+
     def collect_selections(type_name: str, selection_set: SelectionSetNode) -> None:
         """Recursively collect field names and type names to keep."""
         graphql_type = schema.type_map.get(type_name)
@@ -615,42 +695,40 @@ def prune_schema_using_query_selection(
         if not (is_object_type(graphql_type) or is_interface_type(graphql_type)):
             for selection in selection_set.selections:
                 if isinstance(selection, InlineFragmentNode) and selection.selection_set is not None:
-                    fragment_type_name = selection.type_condition.name.value
+                    fragment_type_name = inline_fragment_type_name(selection, type_name)
                     collect_selections(fragment_type_name, selection.selection_set)
             return
 
         if type_name not in fields_to_keep:
             fields_to_keep[type_name] = set()
 
-        composite_type = cast(GraphQLObjectType | GraphQLInterfaceType, graphql_type)
-
         if include_instance_tag_fields:
             instance_tag_field_name = next(
                 (
                     field_name
-                    for field_name, field in composite_type.fields.items()
+                    for field_name, field in graphql_type.fields.items()
                     if is_valid_instance_tag_field(field, schema)
                 ),
                 None,
             )
             if instance_tag_field_name is not None:
                 fields_to_keep[type_name].add(instance_tag_field_name)
-                instance_tag_field = composite_type.fields[instance_tag_field_name]
+                instance_tag_field = graphql_type.fields[instance_tag_field_name]
                 instance_tag_type = get_named_type(instance_tag_field.type)
                 keep_type(instance_tag_type.name)
 
         for selection in selection_set.selections:
             if isinstance(selection, InlineFragmentNode) and selection.selection_set is not None:
-                fragment_type_name = selection.type_condition.name.value
+                fragment_type_name = inline_fragment_type_name(selection, type_name)
                 collect_selections(fragment_type_name, selection.selection_set)
             elif isinstance(selection, FieldNode):
                 field_name = selection.name.value
                 fields_to_keep[type_name].add(field_name)
 
-                if field_name not in composite_type.fields:
+                if field_name not in graphql_type.fields:
                     continue
 
-                field = composite_type.fields[field_name]
+                field = graphql_type.fields[field_name]
                 field_type = get_named_type(field.type)
                 keep_type(field_type.name)
 
@@ -663,7 +741,7 @@ def prune_schema_using_query_selection(
 
     query_operations = [
         definition
-        for definition in document.definitions
+        for definition in stripped_document.definitions
         if isinstance(definition, OperationDefinitionNode) and definition.operation.value == "query"
     ]
 
@@ -675,10 +753,17 @@ def prune_schema_using_query_selection(
     query_operation = query_operations[0]
     collect_selections(schema.query_type.name, query_operation.selection_set)
 
+    for type_name in picked_type_names(schema, picked):
+        keep_type(type_name)
+    for directive_name in picked_directive_names(schema, picked):
+        keep_directive(directive_name)
+
     while pending_types:
         type_name = pending_types.pop()
         for directive_name in directives_on_type(type_name):
             keep_directive(directive_name)
+
+    apply_picks(schema, picked)
 
     for type_name, fields_to_keep_set in fields_to_keep.items():
         type_obj = schema.type_map.get(type_name)
@@ -687,10 +772,9 @@ def prune_schema_using_query_selection(
         if not (is_object_type(type_obj) or is_interface_type(type_obj)):
             continue
 
-        obj_type = cast(GraphQLObjectType | GraphQLInterfaceType, type_obj)
-        fields_to_delete = [fname for fname in obj_type.fields if fname not in fields_to_keep_set]
+        fields_to_delete = [fname for fname in type_obj.fields if fname not in fields_to_keep_set]
         for fname in fields_to_delete:
-            del obj_type.fields[fname]
+            del type_obj.fields[fname]
 
     types_to_delete = [
         type_name
@@ -730,8 +814,7 @@ def build_annotated_schema(
         if not is_object_type(type_obj) and not is_interface_type(type_obj):
             continue
 
-        obj_type = cast(GraphQLObjectType | GraphQLInterfaceType, type_obj)
-        for field_name, field in obj_type.fields.items():
+        for field_name, field in type_obj.fields.items():
             if (type_name, field_name) in expansion_field_meta:
                 continue
 
@@ -824,7 +907,7 @@ def load_and_process_schema(
 
     query_document = None
     if selection_query_path:
-        query_document = parse(selection_query_path.read_text())
+        query_document = parse_selection_query(selection_query_path.read_text())
 
     annotated_schema = process_schema(schema, source_map, naming_config, query_document, root_type, expanded_instances)
 

@@ -2,12 +2,16 @@
 	"files": [],
 	"references": [
 		{ "path": "./tsconfig.app.json" },
-		{ "path": "./tsconfig.node.json" }
+		{ "path": "./tsconfig.node.json" },
+		{ "path": "./tsconfig.test.json" }
 	],
 	"compilerOptions": {
 		"baseUrl": ".",
 		"paths": {
-			"@/*": ["./src/*"]
+			"@/*": ["./src/*"],
+			"@shared-ui/*": ["../src/s2dm/templates/shared-ui/*"],
+			"@insights-ui/*": ["../src/s2dm/templates/insights-ui/*"],
+			"@search-ui/*": ["../src/s2dm/templates/search-ui/*"]
 		}
 	}
 }
