@@ -10,8 +10,34 @@ export default defineConfig({
 		format: "es",
 	},
 	resolve: {
-		alias: [{ find: "@", replacement: path.resolve(__dirname, "./src") }],
-		dedupe: ["monaco-editor"],
+		alias: [
+			{ find: "@", replacement: path.resolve(__dirname, "./src") },
+			{
+				find: "@shared-ui",
+				replacement: path.resolve(__dirname, "../src/s2dm/templates/shared-ui"),
+			},
+			{
+				find: "@insights-ui",
+				replacement: path.resolve(
+					__dirname,
+					"../src/s2dm/templates/insights-ui",
+				),
+			},
+			{
+				find: "@ledger-ui",
+				replacement: path.resolve(__dirname, "../src/s2dm/templates/ledger-ui"),
+			},
+			{
+				find: "@search-ui",
+				replacement: path.resolve(__dirname, "../src/s2dm/templates/search-ui"),
+			},
+		],
+		dedupe: ["monaco-editor", "react", "react-dom", "react-redux"],
+	},
+	server: {
+		fs: {
+			allow: [path.resolve(__dirname, "..")],
+		},
 	},
 	optimizeDeps: {
 		include: ["react-compiler-runtime", "nullthrows"],

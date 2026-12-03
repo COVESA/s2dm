@@ -8,7 +8,7 @@ import pytest
 import yaml
 from click.exceptions import MissingParameter
 from click.testing import CliRunner
-from graphql import GraphQLObjectType, build_schema
+from graphql import GraphQLObjectType, build_schema, parse
 from linkml_runtime.loaders import yaml_loader
 
 from s2dm.cli import cli
@@ -17,6 +17,15 @@ from s2dm.deps.resolve.common import METADATA_FILENAME, SCHEMA_FILENAME, VENDOR_
 from s2dm.tools.string import normalize_whitespace
 from tests.conftest import TestSchemaData as TSD
 from tests.deps.helpers import file_sha256, write_dependency_lock, write_metadata_file
+from tests.ledger_common import (
+    FULL_BINDINGS,
+    FULL_CONCEPTS,
+    FULL_CONTRACT_REFERENCES,
+    FULL_CONTRACTS,
+    FULL_REVISION_ASPECTS,
+    FULL_REVISIONS,
+    modl_args,
+)
 
 LINKML_SCHEMA_ID = "https://covesa.global/s2dm"
 LINKML_SCHEMA_NAME = "TestSchema"
@@ -932,7 +941,7 @@ def test_query_custom_query_file(
 
     sparql_file = tmp_outputs / "my_query.sparql"
     sparql_file.write_text(
-        "PREFIX s2dm: <https://covesa.global/models/s2dm#>\n" "SELECT ?type WHERE { ?type a s2dm:ObjectType } LIMIT 5",
+        "PREFIX s2dm: <https://covesa.global/models/s2dm#>\nSELECT ?type WHERE { ?type a s2dm:ObjectType } LIMIT 5",
         encoding="utf-8",
     )
 
@@ -1269,12 +1278,12 @@ def test_registry_export_concept_uri(
 
     assert isinstance(data, dict), "Expected JSON-LD output to be a dict."
 
-    assert contains_value(
-        data, "ns:Vehicle.averageSpeed"
-    ), 'Expected value "ns:Vehicle.averageSpeed" not found in the concept URI output.'
-    assert contains_value(
-        data, "ns:Person.name"
-    ), 'Expected value "ns:Person.name" not found in the concept URI output.'
+    assert contains_value(data, "ns:Vehicle.averageSpeed"), (
+        'Expected value "ns:Vehicle.averageSpeed" not found in the concept URI output.'
+    )
+    assert contains_value(data, "ns:Person.name"), (
+        'Expected value "ns:Person.name" not found in the concept URI output.'
+    )
 
 
 def test_registry_export_id(runner: CliRunner, tmp_outputs: Path, spec_directory: Path, units_directory: Path) -> None:
@@ -1305,9 +1314,9 @@ def test_registry_export_id(runner: CliRunner, tmp_outputs: Path, spec_directory
         data = json.load(f)
     # New format has 'concepts' key with concept names as keys
     concepts = data["concepts"]
-    assert any(
-        "Vehicle.averageSpeed" in k for k in concepts
-    ), "Expected 'Vehicle.averageSpeed' not found in the output."
+    assert any("Vehicle.averageSpeed" in k for k in concepts), (
+        "Expected 'Vehicle.averageSpeed' not found in the output."
+    )
     assert any("Person.name" in k for k in concepts), "Expected 'Person.name' not found in the output."
 
 
@@ -1367,9 +1376,9 @@ def test_registry_init(runner: CliRunner, tmp_outputs: Path, spec_directory: Pat
         'Expected entry with "@id": "ns:Vehicle.averageSpeed" and specHistory id '
         + f'"{ExpectedIds.VEHICLE_AVG_SPEED_ID}" not found.'
     )
-    assert (
-        found_person
-    ), f'Expected entry with "@id": "ns:Person.height" and specHistory id "{ExpectedIds.PERSON_HEIGHT_ID}" not found.'
+    assert found_person, (
+        f'Expected entry with "@id": "ns:Person.height" and specHistory id "{ExpectedIds.PERSON_HEIGHT_ID}" not found.'
+    )
 
 
 def test_registry_update(runner: CliRunner, tmp_outputs: Path, spec_directory: Path, units_directory: Path) -> None:
@@ -1488,18 +1497,18 @@ def test_registry_update(runner: CliRunner, tmp_outputs: Path, spec_directory: P
                     found_person_new = True
         if found_vehicle_old and found_vehicle_new and found_person_old and found_person_new:
             break
-    assert (
-        found_vehicle_old
-    ), f'Expected old specHistory id "{ExpectedIds.VEHICLE_AVG_SPEED_ID}" for Vehicle.averageSpeed not found.'
-    assert (
-        found_vehicle_new
-    ), f'Expected new specHistory id "{ExpectedIds.NEW_VEHICLE_AVG_SPEED_ID}" for Vehicle.averageSpeed not found.'
-    assert (
-        found_person_old
-    ), f'Expected old specHistory id "{ExpectedIds.PERSON_HEIGHT_ID}" for Person.height not found.'
-    assert (
-        found_person_new
-    ), f'Expected new specHistory id "{ExpectedIds.NEW_PERSON_HEIGHT_ID}" for Person.height not found.'
+    assert found_vehicle_old, (
+        f'Expected old specHistory id "{ExpectedIds.VEHICLE_AVG_SPEED_ID}" for Vehicle.averageSpeed not found.'
+    )
+    assert found_vehicle_new, (
+        f'Expected new specHistory id "{ExpectedIds.NEW_VEHICLE_AVG_SPEED_ID}" for Vehicle.averageSpeed not found.'
+    )
+    assert found_person_old, (
+        f'Expected old specHistory id "{ExpectedIds.PERSON_HEIGHT_ID}" for Person.height not found.'
+    )
+    assert found_person_new, (
+        f'Expected new specHistory id "{ExpectedIds.NEW_PERSON_HEIGHT_ID}" for Person.height not found.'
+    )
 
 
 @pytest.mark.parametrize(
@@ -1666,6 +1675,73 @@ def test_compose_graphql_accepts_gql_schema_file(runner: CliRunner) -> None:
 
         assert result.exit_code == 0, result.output
         assert output_path.exists()
+
+
+def test_compose_graphql_with_ledger(runner: CliRunner) -> None:
+    with runner.isolated_filesystem():
+        schema_path = Path("schema.graphql")
+        schema_path.write_text(
+            """
+type Car {
+  id: ID!
+  owner: Person!
+}
+
+type Person {
+  id: ID!
+  name: String!
+}
+
+enum DriveType {
+  FWD
+  RWD
+  AWD
+}
+""",
+            encoding="utf-8",
+        )
+        ledger_dir = Path("ledger")
+        ledger_dir.mkdir()
+        (ledger_dir / "concepts.csv").write_text(FULL_CONCEPTS, encoding="utf-8")
+        (ledger_dir / "contracts.csv").write_text(FULL_CONTRACTS, encoding="utf-8")
+        (ledger_dir / "revisions.csv").write_text(FULL_REVISIONS, encoding="utf-8")
+        (ledger_dir / "bindings.csv").write_text(FULL_BINDINGS, encoding="utf-8")
+        (ledger_dir / "revision_aspects.csv").write_text(FULL_REVISION_ASPECTS, encoding="utf-8")
+        (ledger_dir / "contract_references.csv").write_text(FULL_CONTRACT_REFERENCES, encoding="utf-8")
+        output_path = Path("composed.graphql")
+
+        result = runner.invoke(
+            cli,
+            [
+                "compose",
+                "-s",
+                str(schema_path),
+                "-o",
+                str(output_path),
+                "--ledger",
+                str(ledger_dir),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        annotated = parse(output_path.read_text())
+        assert modl_args(annotated, "Car") == {
+            "concept": "http://ex/concepts/0",
+            "contract": "http://ex/contracts/0",
+        }
+        assert modl_args(annotated, "Person", "name") == {
+            "concept": "http://ex/concepts/5",
+            "contract": "http://ex/contracts/5",
+        }
+        assert modl_args(annotated, "DriveType") == {
+            "concept": "http://ex/concepts/6",
+            "contract": "http://ex/contracts/6",
+        }
+        assert modl_args(annotated, "DriveType", "FWD") == {
+            "concept": "http://ex/concepts/7",
+            "contract": "http://ex/contracts/7",
+        }
+        assert modl_args(annotated, "Query", "ping") is None
 
 
 def test_compose_graphql_with_root_type(
@@ -1968,7 +2044,7 @@ def test_compose_with_selection_query_keeps_nested_enum_directive_dependencies(r
         output_path = working_directory / "composed.graphql"
 
         selection_path.write_text(
-            "query Selection {\n" "  vehicle {\n" "    id\n" "  }\n" "}\n",
+            "query Selection {\n  vehicle {\n    id\n  }\n}\n",
             encoding="utf-8",
         )
 
@@ -2003,7 +2079,7 @@ def test_compose_with_selection_query_keeps_nested_enum_schema_enum(runner: CliR
         output_path = working_directory / "composed.graphql"
 
         selection_path.write_text(
-            "query Selection {\n" "  vehicle {\n" "    id\n" "  }\n" "}\n",
+            "query Selection {\n  vehicle {\n    id\n  }\n}\n",
             encoding="utf-8",
         )
 
@@ -2028,6 +2104,57 @@ def test_compose_with_selection_query_keeps_nested_enum_schema_enum(runner: CliR
         assert "type Vehicle" in composed_content
         assert 'enum ModeEnum @metadata(label: "workflow")' in composed_content
         assert "directive @metadata(label: String) on ENUM" in composed_content
+
+
+def test_compose_merge_shared_definitions_selects_superset_directive_definition(runner: CliRunner) -> None:
+    with runner.isolated_filesystem():
+        working_directory = Path.cwd()
+        first_schema_path = working_directory / "first.graphql"
+        second_schema_path = working_directory / "second.graphql"
+        output_path = working_directory / "composed.graphql"
+
+        first_schema_path.write_text(
+            """
+            directive @metadata(comment: String) on FIELD_DEFINITION
+
+            type Query {
+              vehicle: Vehicle
+            }
+
+            type Vehicle {
+              vin: String @metadata(comment: "base")
+            }
+            """,
+            encoding="utf-8",
+        )
+        second_schema_path.write_text(
+            """
+            directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT
+
+            type ServiceRecord {
+              servicedAt: String
+            }
+            """,
+            encoding="utf-8",
+        )
+
+        result = runner.invoke(
+            cli,
+            [
+                "compose",
+                "-s",
+                str(first_schema_path),
+                "-s",
+                str(second_schema_path),
+                "--merge-shared-definitions",
+                "-o",
+                str(output_path),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        composed_content = output_path.read_text(encoding="utf-8")
+        assert "directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT" in composed_content
 
 
 # ToDo(DA): needs refactoring after final decision how stats will work
@@ -2123,10 +2250,12 @@ def test_deps_resolve_uses_default_identity_file_for_authenticated_remote_releas
                     {
                         "name": "metadata.yaml",
                         "url": f"https://{TEST_REMOTE_HOST}/api/v3/repos/owner/repo/releases/assets/1",
+                        "size": 1,
                     },
                     {
                         "name": "schema.graphql",
                         "url": f"https://{TEST_REMOTE_HOST}/api/v3/repos/owner/repo/releases/assets/2",
+                        "size": 1,
                     },
                 ]
             }
@@ -2163,7 +2292,7 @@ def test_deps_resolve_uses_default_identity_file_for_authenticated_remote_releas
                 return schema_response
             raise AssertionError(f"Unexpected URL requested: {url}")
 
-        with patch("s2dm.deps.resolve.resolvers.remote_resolver.requests.get", side_effect=mock_request_get):
+        with patch("s2dm.deps.resolve.providers.github_release_provider.requests.get", side_effect=mock_request_get):
             result = runner.invoke(cli, ["deps", "resolve"])
 
         assert result.exit_code == 0, result.output
@@ -2318,6 +2447,55 @@ def test_deps_build_applies_dependency_selection_and_preserves_vendor_schema(run
         assert vendored_schema_path.read_text(encoding="utf-8") == source_schema
 
 
+def test_deps_build_composes_shared_only_dependency_with_type_bearing_dependency(runner: CliRunner) -> None:
+    with runner.isolated_filesystem():
+        working_directory = Path.cwd()
+
+        shared_only_directory = working_directory / "shared_only_source"
+        shared_only_directory.mkdir()
+        shared_only_schema = (
+            "directive @metadata(comment: String) on FIELD_DEFINITION\nenum Color {\n    RED\n    BLUE\n}\n"
+        )
+        (shared_only_directory / "schema.graphql").write_text(shared_only_schema, encoding="utf-8")
+        (shared_only_directory / "metadata.yaml").write_text(
+            "name: SharedOnlyDependency\nid: urn:test:shared-only\nversion: 1.0.0\n",
+            encoding="utf-8",
+        )
+
+        body_directory = working_directory / "body_source"
+        body_directory.mkdir()
+        body_schema = "type Query { body: Body }\ntype Body { color: String }\n"
+        (body_directory / "schema.graphql").write_text(body_schema, encoding="utf-8")
+        (body_directory / "metadata.yaml").write_text(
+            "name: BodyDependency\nid: urn:test:body\nversion: 1.0.0\n",
+            encoding="utf-8",
+        )
+
+        (working_directory / "s2dm.deps.yaml").write_text(
+            "dependencies:\n"
+            "  - name: SharedOnlyDependency\n"
+            '    version: "1.0.0"\n'
+            f'    source: "{shared_only_directory.resolve()}"\n'
+            '    artifact: "schema.graphql"\n'
+            "  - name: BodyDependency\n"
+            '    version: "1.0.0"\n'
+            f'    source: "{body_directory.resolve()}"\n'
+            '    artifact: "schema.graphql"\n',
+            encoding="utf-8",
+        )
+
+        resolve_result = runner.invoke(cli, ["deps", "resolve"])
+        output_path = working_directory / "composed.graphql"
+        build_result = runner.invoke(cli, ["deps", "build", "-o", str(output_path)])
+
+        assert resolve_result.exit_code == 0
+        assert build_result.exit_code == 0, build_result.output
+        composed_schema = output_path.read_text(encoding="utf-8")
+        assert "directive @metadata(comment: String) on FIELD_DEFINITION" in composed_schema
+        assert "enum Color" in composed_schema
+        assert "type Body" in composed_schema
+
+
 def test_deps_build_resolves_relative_dependency_selection_path(runner: CliRunner) -> None:
     with runner.isolated_filesystem():
         working_directory = Path.cwd()
@@ -2362,6 +2540,43 @@ def test_deps_build_resolves_relative_dependency_selection_path(runner: CliRunne
         assert set(vehicle_type.fields) == {"vin", "speed"}
         assert set(speed_type.fields) == {"value"}
         assert "Cabin" not in built_schema.type_map
+
+
+@pytest.mark.parametrize(
+    ("build_arguments", "expected_query_type"),
+    [([], False), (["--preserve-query-type"], True)],
+)
+def test_deps_build_omits_query_type_unless_preserved(
+    runner: CliRunner, build_arguments: list[str], expected_query_type: bool
+) -> None:
+    with runner.isolated_filesystem():
+        working_directory = Path.cwd()
+        source_directory = working_directory / "source"
+        source_directory.mkdir()
+
+        (source_directory / SCHEMA_FILENAME).write_text(
+            "type Query { vehicle: Vehicle }\ntype Vehicle { vin: String }\n",
+            encoding="utf-8",
+        )
+        write_metadata_file(source_directory / METADATA_FILENAME, name="DemoDependency", version="1.0.0")
+        (working_directory / "s2dm.deps.yaml").write_text(
+            "dependencies:\n"
+            "  - name: DemoDependency\n"
+            '    version: "1.0.0"\n'
+            f'    source: "{source_directory.resolve()}"\n'
+            '    artifact: "schema.graphql"\n',
+            encoding="utf-8",
+        )
+
+        resolve_result = runner.invoke(cli, ["deps", "resolve"])
+        output_path = working_directory / "composed.graphql"
+        build_result = runner.invoke(cli, ["deps", "build", "-o", str(output_path), *build_arguments])
+
+        assert resolve_result.exit_code == 0
+        assert build_result.exit_code == 0, build_result.output
+        built_schema = build_schema(output_path.read_text(encoding="utf-8"))
+        assert "Vehicle" in built_schema.type_map
+        assert ("Query" in built_schema.type_map) == expected_query_type
 
 
 def test_deps_build_fails_when_cached_workspace_is_invalid(runner: CliRunner) -> None:
@@ -2460,7 +2675,7 @@ def test_deps_build_auto_prefix_writes_composed_schema_for_conflicts(runner: Cli
             )
             config_lines.extend(
                 [
-                    f'  - name: {dependency["name"]}',
+                    f"  - name: {dependency['name']}",
                     f'    version: "{dependency["version"]}"',
                     f'    source: "{source_directory.resolve()}"',
                     '    artifact: "schema.graphql"',
@@ -2486,34 +2701,3 @@ def test_deps_build_auto_prefix_writes_composed_schema_for_conflicts(runner: Cli
         assert "type powertrain_Vehicle" in composed_schema
         assert "vehicle: body_Vehicle" in composed_schema
         assert "vehicle: powertrain_Vehicle" in composed_schema
-
-
-def test_deps_compose_alias_writes_composed_schema(runner: CliRunner) -> None:
-    with runner.isolated_filesystem():
-        working_directory = Path.cwd()
-        source_directory = working_directory / "source"
-        source_directory.mkdir()
-        (source_directory / "schema.graphql").write_text(
-            "type Query { vehicle: Vehicle }\ntype Vehicle { vin: String }\n",
-            encoding="utf-8",
-        )
-        (source_directory / "metadata.yaml").write_text(
-            "name: DemoDependency\nid: urn:test:demo\nversion: 1.0.0\n",
-            encoding="utf-8",
-        )
-        (working_directory / "s2dm.deps.yaml").write_text(
-            "dependencies:\n"
-            "  - name: DemoDependency\n"
-            '    version: "1.0.0"\n'
-            f'    source: "{source_directory.resolve()}"\n'
-            '    artifact: "schema.graphql"\n',
-            encoding="utf-8",
-        )
-
-        resolve_result = runner.invoke(cli, ["deps", "resolve"])
-        output_path = working_directory / "composed.graphql"
-        compose_result = runner.invoke(cli, ["deps", "compose", "-o", str(output_path)])
-
-        assert resolve_result.exit_code == 0, resolve_result.output
-        assert compose_result.exit_code == 0, compose_result.output
-        assert "type Vehicle" in output_path.read_text(encoding="utf-8")

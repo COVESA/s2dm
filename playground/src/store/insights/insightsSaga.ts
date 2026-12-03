@@ -1,3 +1,12 @@
+import {
+	fetchInsights,
+	fetchInsightsFailure,
+	fetchInsightsSuccess,
+} from "@insights-ui/state/insightsSlice";
+import type { ConceptsResponse } from "@insights-ui/types/concepts";
+import type { CoverageResponse } from "@insights-ui/types/coverage";
+import type { QualityResponse } from "@insights-ui/types/quality";
+import type { RelationshipsResponse } from "@insights-ui/types/relationships";
 import { all, call, put, select, takeLatest } from "redux-saga/effects";
 import {
 	getSchemaConcepts,
@@ -5,27 +14,28 @@ import {
 	getSchemaQualityIssues,
 	getSchemaRelationships,
 } from "@/api/s2dm";
-import type {
-	ConceptsResponse,
-	CoverageResponse,
-	QualityResponse,
-	RelationshipsResponse,
-	SchemaInput,
-} from "@/api/types";
+import { composedSchemaInputs } from "@/api/schemaInputs";
+import type { SchemaReference } from "@/api/types";
 import {
-	fetchInsights,
-	fetchInsightsFailure,
-	fetchInsightsSuccess,
-} from "@/store/insights/insightsSlice";
-import { selectFilteredSchema } from "@/store/schema/schemaSlice";
+	selectFilteredSchema,
+	selectOriginalSchema,
+	selectOriginalSchemaReference,
+} from "@/store/schema/schemaSlice";
 import { getErrorMessage } from "@/utils/getErrorMessage";
 
 function* fetchInsightsWorker() {
 	try {
 		const filteredSchema: string = yield select(selectFilteredSchema);
-		const schemas: SchemaInput[] = [
-			{ type: "content", content: filteredSchema },
-		];
+		const originalSchema: string = yield select(selectOriginalSchema);
+		const originalReference: SchemaReference | null = yield select(
+			selectOriginalSchemaReference,
+		);
+		// The reference names the unfiltered schema, so it only stands in while nothing is filtered.
+		let reference: SchemaReference | null = null;
+		if (filteredSchema === originalSchema) {
+			reference = originalReference;
+		}
+		const schemas = composedSchemaInputs(filteredSchema, reference);
 
 		const [concepts, relationships, coverage, quality]: [
 			ConceptsResponse,

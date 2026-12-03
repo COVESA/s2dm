@@ -1,7 +1,7 @@
+import { Button } from "@shared-ui/components/button";
+import { cn } from "@shared-ui/utils/cn";
 import { RefreshCw } from "lucide-react";
 import type { DependencyStatus } from "@/api/types";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/utils/cn";
 
 type DependencyStatusBadgeProps = {
 	status: DependencyStatus | null;
@@ -46,8 +46,7 @@ function getPresentation(
 	if (status === "invalid") {
 		return {
 			label: "Invalid",
-			className:
-				"border-destructive/30 bg-destructive/10 text-destructive dark:text-destructive",
+			className: "border-destructive/40 bg-destructive/10 text-destructive",
 		};
 	}
 

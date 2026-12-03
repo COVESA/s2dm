@@ -1,13 +1,8 @@
-import { Loader2 } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { CompositionTab } from "@/components/explore/insights/CompositionTab";
-import { OverviewTab } from "@/components/explore/insights/OverviewTab";
-import { QualityTab } from "@/components/explore/insights/QualityTab";
-import { RelationshipsTab } from "@/components/explore/insights/RelationshipsTab";
-import { Button } from "@/components/ui/button";
-import { StatusBanner } from "@/components/ui/status-banner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import {
+	type InsightsSubTab,
+	selectInsightsSubTab,
+	setInsightsSubTab,
+} from "@insights-ui/state/insightDetailSlice";
 import {
 	fetchInsights,
 	selectInsightsConcepts,
@@ -15,18 +10,28 @@ import {
 	selectInsightsError,
 	selectInsightsRelationships,
 	selectIsLoadingInsights,
-} from "@/store/insights/insightsSlice";
-import { selectFilteredSchema } from "@/store/schema/schemaSlice";
+} from "@insights-ui/state/insightsSlice";
+import { Button } from "@shared-ui/components/button";
+import { StatusBanner } from "@shared-ui/components/status-banner";
 import {
-	type InsightsSubTab,
-	selectExploreTab,
-	selectInsightsSubTab,
-	setInsightsSubTab,
-} from "@/store/ui/uiSlice";
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from "@shared-ui/components/tabs";
+import { Loader2 } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { CompositionTab } from "@/components/explore/insights/CompositionTab";
+import { OverviewTab } from "@/components/explore/insights/OverviewTab";
+import { QualityTab } from "@/components/explore/insights/QualityTab";
+import { RelationshipsTab } from "@/components/explore/insights/RelationshipsTab";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { selectFilteredSchema } from "@/store/schema/schemaSlice";
+import { selectExploreTab } from "@/store/ui/uiSlice";
 
 export function InsightsTab() {
 	const dispatch = useAppDispatch();
-	const activeSubTab = useAppSelector(selectInsightsSubTab);
+	const activeSubTab = useAppSelector(selectInsightsSubTab) ?? "overview";
 	const activeTab = useAppSelector(selectExploreTab);
 	const filteredSchema = useAppSelector(selectFilteredSchema);
 	const concepts = useAppSelector(selectInsightsConcepts);

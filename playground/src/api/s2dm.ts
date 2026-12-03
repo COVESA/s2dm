@@ -1,21 +1,29 @@
-import { AxiosError } from "axios";
-import { apiClient } from "@/api/client";
+import type { ConceptsResponse } from "@insights-ui/types/concepts";
+import type { CoverageResponse } from "@insights-ui/types/coverage";
+import type { QualityResponse } from "@insights-ui/types/quality";
+import type { RelationshipsResponse } from "@insights-ui/types/relationships";
+import { ApiError, apiClient, GENERIC_ERROR_MESSAGE } from "@/api/client";
 import type {
-	ConceptsResponse,
-	CoverageResponse,
 	DependenciesIdentities,
 	DependenciesStatusResponse,
+	EmbeddingsBuildResponse,
+	EmbeddingsRequest,
+	EmbeddingsSearchHit,
+	EmbeddingsSearchRequest,
 	ExportResponse,
 	FilterSchemaRequest,
 	GetDependenciesConfigResponse,
-	QualityResponse,
+	InstanceTagsResponse,
+	LoadReleaseRequest,
+	LoadReleaseResponse,
 	QueryInput,
-	RelationshipsResponse,
+	ReleasePage,
 	SaveDependenciesConfigRequest,
 	SchemaInput,
 	ValidateSchemaRequest,
+	ValidateSchemaResponse,
 } from "@/api/types";
-import { getAxiosErrorMessage } from "@/utils/getErrorMessage";
+import { NO_TIMEOUT } from "@/config/api";
 
 type DependenciesWarningsResponse = {
 	warnings: string[];
@@ -31,29 +39,34 @@ export class ApiValidationError extends Error {
 	}
 }
 
-function handleApiError(error: unknown): never {
-	const axiosMessage = getAxiosErrorMessage(error);
-	if (axiosMessage) {
-		throw new Error(axiosMessage);
-	}
+const RELEASE_ARTIFACT_ERROR_CODE = "DependencyArtifactError";
 
+/** A release asset that does not hold the expected schema and metadata files. */
+export class ReleaseArtifactError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "ReleaseArtifactError";
+	}
+}
+
+function handleApiError(error: unknown): never {
 	if (error instanceof Error && error.message.trim().length > 0) {
 		throw new Error(error.message);
 	}
 
-	throw new Error("We couldn't complete that request. Please try again.");
+	throw new Error(GENERIC_ERROR_MESSAGE);
 }
 
 function isNotFoundError(error: unknown): boolean {
-	return error instanceof AxiosError && error.response?.status === 404;
+	return error instanceof ApiError && error.status === 404;
 }
 
 export async function validateSchemas(
 	schemas: SchemaInput[],
-): Promise<ExportResponse> {
+): Promise<ValidateSchemaResponse> {
 	try {
 		const request: ValidateSchemaRequest = { schemas };
-		return await apiClient.post<ExportResponse>(
+		return await apiClient.post<ValidateSchemaResponse>(
 			"/api/v1/schema/validate",
 			request,
 		);
@@ -161,12 +174,14 @@ export async function resolveDependencies(clean: boolean): Promise<string[]> {
 
 export async function composeDependencies(
 	autoPrefix: boolean,
+	preserveQueryType: boolean,
 ): Promise<string> {
 	try {
 		const response = await apiClient.post<ExportResponse>(
 			"/api/v1/deps/build",
 			{
 				auto_prefix: autoPrefix,
+				preserve_query_type: preserveQueryType,
 			},
 		);
 		return response.result[0] ?? "";
@@ -175,7 +190,55 @@ export async function composeDependencies(
 	}
 }
 
-async function postInsights<TResponse>(
+export async function listReleases(
+	repository: string,
+	page: number,
+): Promise<ReleasePage> {
+	const pageNumber = String(page);
+	const query = new URLSearchParams({ repository, page: pageNumber });
+	try {
+		return await apiClient.get<ReleasePage>(`/api/v1/deps/releases?${query}`);
+	} catch (error) {
+		return handleApiError(error);
+	}
+}
+
+/**
+ * Loads the schema and metadata of one release asset.
+ *
+ * @param request The repository, the release tag and the asset name.
+ * @returns The schema text, its stored schema id and the release metadata.
+ * @throws ReleaseArtifactError When the asset does not hold the expected files.
+ */
+export async function loadRelease(
+	request: LoadReleaseRequest,
+): Promise<LoadReleaseResponse> {
+	try {
+		return await apiClient.post<LoadReleaseResponse>(
+			"/api/v1/deps/releases/load",
+			request,
+		);
+	} catch (error) {
+		const isArtifactError =
+			error instanceof ApiError && error.code === RELEASE_ARTIFACT_ERROR_CODE;
+		if (isArtifactError) {
+			throw new ReleaseArtifactError(error.message);
+		}
+
+		return handleApiError(error);
+	}
+}
+
+export async function getInstanceTags(
+	schemas: SchemaInput[],
+): Promise<InstanceTagsResponse> {
+	return postSchemas<InstanceTagsResponse>(
+		"/api/v1/schema/instance-tags",
+		schemas,
+	);
+}
+
+async function postSchemas<TResponse>(
 	endpoint: string,
 	schemas: SchemaInput[],
 ): Promise<TResponse> {
@@ -190,13 +253,13 @@ async function postInsights<TResponse>(
 export async function getSchemaConcepts(
 	schemas: SchemaInput[],
 ): Promise<ConceptsResponse> {
-	return postInsights<ConceptsResponse>("/api/v1/insights/concepts", schemas);
+	return postSchemas<ConceptsResponse>("/api/v1/insights/concepts", schemas);
 }
 
 export async function getSchemaRelationships(
 	schemas: SchemaInput[],
 ): Promise<RelationshipsResponse> {
-	return postInsights<RelationshipsResponse>(
+	return postSchemas<RelationshipsResponse>(
 		"/api/v1/insights/relationships",
 		schemas,
 	);
@@ -205,11 +268,60 @@ export async function getSchemaRelationships(
 export async function getSchemaCoverage(
 	schemas: SchemaInput[],
 ): Promise<CoverageResponse> {
-	return postInsights<CoverageResponse>("/api/v1/insights/coverage", schemas);
+	return postSchemas<CoverageResponse>("/api/v1/insights/coverage", schemas);
 }
 
 export async function getSchemaQualityIssues(
 	schemas: SchemaInput[],
 ): Promise<QualityResponse> {
-	return postInsights<QualityResponse>("/api/v1/insights/quality", schemas);
+	return postSchemas<QualityResponse>("/api/v1/insights/quality", schemas);
+}
+
+/**
+ * Builds the embeddings of a schema. The request can take tens of seconds,
+ * so it has no timeout.
+ *
+ * @param schemas The schema inputs to compose.
+ * @returns The embeddings id, used to search them.
+ */
+export async function buildEmbeddings(schemas: SchemaInput[]): Promise<string> {
+	try {
+		const request: EmbeddingsRequest = { schemas };
+		const response = await apiClient.post<EmbeddingsBuildResponse>(
+			"/api/v1/embeddings/build",
+			request,
+			NO_TIMEOUT,
+		);
+		return response.embeddings_id;
+	} catch (error) {
+		return handleApiError(error);
+	}
+}
+
+/**
+ * Runs a semantic search over the embeddings of a schema.
+ *
+ * @param embeddingsId The id returned by `buildEmbeddings`.
+ * @param query The free-text query.
+ * @param limit The maximum number of results.
+ * @returns The best-matching elements, best first.
+ */
+export async function searchEmbeddings(
+	embeddingsId: string,
+	query: string,
+	limit: number,
+): Promise<EmbeddingsSearchHit[]> {
+	try {
+		const request: EmbeddingsSearchRequest = {
+			embeddings_id: embeddingsId,
+			query,
+			limit,
+		};
+		return await apiClient.post<EmbeddingsSearchHit[]>(
+			"/api/v1/embeddings/search",
+			request,
+		);
+	} catch (error) {
+		return handleApiError(error);
+	}
 }

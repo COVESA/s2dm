@@ -1,10 +1,24 @@
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
-from graphql import DocumentNode, GraphQLObjectType, build_schema, parse
+from graphql import (
+    DocumentNode,
+    GraphQLEnumType,
+    GraphQLField,
+    GraphQLInputObjectType,
+    GraphQLObjectType,
+    InputValueDefinitionNode,
+    build_schema,
+    parse,
+    value_from_ast_untyped,
+)
 
+from s2dm.exporters.utils.directive import get_directive_arguments
 from s2dm.exporters.utils.schema_loader import (
     check_correct_schema,
+    compose_schemas_to_string,
+    load_and_process_schema,
     load_schema_with_source_map,
     print_schema_with_directives_preserved,
 )
@@ -33,7 +47,7 @@ def test_load_schema_with_source_map_applies_schema_selection_resolver(tmp_path:
     )
     full_schema_path = tmp_path / "full.graphql"
     full_schema_path.write_text(
-        "type Extra {\n" "  kept: String\n" "  removed: String\n" "}\n",
+        "type Extra {\n  kept: String\n  removed: String\n}\n",
         encoding="utf-8",
     )
     selection_document = parse("query Selection { vehicle { vin } }")
@@ -225,15 +239,21 @@ def test_compose_preserves_directive_with_list_arguments() -> None:
 
     result = print_schema_with_directives_preserved(schema, source_map)
 
-    # Verify list arguments are properly serialized, not as "ListValueNode at X:Y"
-    assert 'enum LengthUnit @vspec(element: "QUANTITY_KIND", metadata: [{key: "quantity", value: "length"}])' in result
-    assert 'MILLIMETER @vspec(element: "UNIT", metadata: [{key: "unit", value: "mm"}])' in result
-    assert 'CENTIMETER @vspec(element: "UNIT", metadata: [{key: "unit", value: "cm"}])' in result
-    assert 'METER @vspec(element: "UNIT", metadata: [{key: "unit", value: "m"}])' in result
+    rebuilt_schema = build_schema(result)
+    length_unit_type = rebuilt_schema.type_map["LengthUnit"]
+    assert isinstance(length_unit_type, GraphQLEnumType)
+    type_arguments = get_directive_arguments(length_unit_type, "vspec")
+    value_arguments = {
+        value_name: get_directive_arguments(enum_value, "vspec")
+        for value_name, enum_value in length_unit_type.values.items()
+    }
 
-    # Ensure no AST node representations leaked into output
-    assert "ListValueNode" not in result
-    assert "ObjectValueNode" not in result
+    assert type_arguments == {"element": "QUANTITY_KIND", "metadata": [{"key": "quantity", "value": "length"}]}
+    assert value_arguments == {
+        "MILLIMETER": {"element": "UNIT", "metadata": [{"key": "unit", "value": "mm"}]},
+        "CENTIMETER": {"element": "UNIT", "metadata": [{"key": "unit", "value": "cm"}]},
+        "METER": {"element": "UNIT", "metadata": [{"key": "unit", "value": "m"}]},
+    }
 
 
 def test_compose_preserves_directive_with_nested_objects() -> None:
@@ -263,9 +283,12 @@ def test_compose_preserves_directive_with_nested_objects() -> None:
 
     result = print_schema_with_directives_preserved(schema, source_map)
 
-    # Verify nested objects are properly serialized
-    assert '@metadata(config: {settings: {enabled: true, count: 42}, name: "test"})' in result
-    assert "ObjectValueNode" not in result
+    rebuilt_schema = build_schema(result)
+    test_type = rebuilt_schema.type_map["TestType"]
+    assert isinstance(test_type, GraphQLObjectType)
+    metadata_arguments = get_directive_arguments(test_type, "metadata")
+
+    assert metadata_arguments == {"config": {"settings": {"enabled": True, "count": 42}, "name": "test"}}
 
 
 def test_compose_preserves_directive_with_various_scalar_types() -> None:
@@ -307,6 +330,651 @@ def test_compose_preserves_directive_with_various_scalar_types() -> None:
     assert "enabled: true" in result
     # Ensure enums are not quoted
     assert "status: ACTIVE" in result
+
+
+def test_compose_merges_identical_shared_directives_and_scalars(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        directive @metadata(comment: String) on FIELD_DEFINITION
+        scalar DateTime
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          manufacturedAt: DateTime @metadata(comment: "built")
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        directive @metadata(comment: String) on FIELD_DEFINITION
+        scalar DateTime
+
+        type ServiceRecord {
+          servicedAt: DateTime @metadata(comment: "serviced")
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[first_schema_path, second_schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+    )
+
+    assert composed_schema.count("directive @metadata") == 1
+    assert composed_schema.count("scalar DateTime") == 1
+    assert "type Vehicle" in composed_schema
+    assert "type ServiceRecord" in composed_schema
+
+
+def test_compose_rejects_incompatible_shared_directives_and_scalars(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        directive @metadata(comment: String) on FIELD_DEFINITION
+        directive @format(value: String) on SCALAR
+        scalar DateTime @format(value: "iso")
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          manufacturedAt: DateTime @metadata(comment: "built")
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        directive @metadata(label: String) on OBJECT
+        directive @format(value: String) on SCALAR
+        scalar DateTime @format(value: "epoch")
+
+        type ServiceRecord {
+          servicedAt: DateTime
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        compose_schemas_to_string(
+            schemas=[first_schema_path, second_schema_path],
+            root_type=None,
+            selection_query=None,
+            naming_config=None,
+            expanded_instances=False,
+        )
+
+
+def test_compose_rejects_directive_superset_without_merge_shared_definitions(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        directive @metadata(comment: String) on FIELD_DEFINITION
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          vin: String @metadata(comment: "base")
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT
+
+        type ServiceRecord {
+          servicedAt: String
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        compose_schemas_to_string(
+            schemas=[first_schema_path, second_schema_path],
+            root_type=None,
+            selection_query=None,
+            naming_config=None,
+            expanded_instances=False,
+        )
+
+
+def test_compose_uses_directive_superset_with_merge_shared_definitions(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        directive @metadata(comment: String) on FIELD_DEFINITION
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          vin: String @metadata(comment: "base")
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT
+
+        type ServiceRecord {
+          servicedAt: String
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[first_schema_path, second_schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+        merge_shared_definitions=True,
+    )
+
+    assert "directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT" in composed_schema
+
+
+def test_compose_uses_scalar_applied_directive_superset_with_merge_shared_definitions(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        directive @format(value: String!) on SCALAR
+        scalar DateTime @format(value: "iso")
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          manufacturedAt: DateTime
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        directive @format(value: String!, source: String) on SCALAR
+        scalar DateTime @format(value: "iso", source: "system")
+
+        type ServiceRecord {
+          servicedAt: DateTime
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[first_schema_path, second_schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+        merge_shared_definitions=True,
+    )
+
+    assert "directive @format(value: String!, source: String) on SCALAR" in composed_schema
+    assert 'scalar DateTime @format(value: "iso", source: "system")' in composed_schema
+
+
+def test_compose_merges_identical_shared_enums(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        enum Drivetrain { FWD RWD AWD }
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          drivetrain: Drivetrain
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        enum Drivetrain { FWD RWD AWD }
+
+        type ServiceRecord {
+          drivetrain: Drivetrain
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[first_schema_path, second_schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+    )
+
+    assert composed_schema.count("enum Drivetrain") == 1
+    assert "type Vehicle" in composed_schema
+    assert "type ServiceRecord" in composed_schema
+
+
+def test_compose_rejects_incompatible_shared_enums(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        enum Drivetrain { FWD RWD }
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          drivetrain: Drivetrain
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        enum Drivetrain { FWD AWD }
+
+        type ServiceRecord {
+          drivetrain: Drivetrain
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        compose_schemas_to_string(
+            schemas=[first_schema_path, second_schema_path],
+            root_type=None,
+            selection_query=None,
+            naming_config=None,
+            expanded_instances=False,
+        )
+
+
+def test_compose_uses_enum_value_superset_with_merge_shared_definitions(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        enum Drivetrain { FWD RWD }
+
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          drivetrain: Drivetrain
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        enum Drivetrain { FWD RWD AWD }
+
+        type ServiceRecord {
+          drivetrain: Drivetrain
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[first_schema_path, second_schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+        merge_shared_definitions=True,
+    )
+
+    assert composed_schema.count("enum Drivetrain") == 1
+    assert "AWD" in composed_schema
+
+
+def _query_fields(composed_schema: str) -> dict[str, GraphQLField]:
+    schema = build_schema(composed_schema)
+    assert isinstance(schema.query_type, GraphQLObjectType)
+    return cast(dict[str, GraphQLField], schema.query_type.fields)
+
+
+def test_compose_stitches_query_fields_from_multiple_schemas(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          vin: String
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        type Query {
+          powertrain: Powertrain
+        }
+
+        type Powertrain {
+          range: Float
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[first_schema_path, second_schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+    )
+
+    fields = _query_fields(composed_schema)
+    assert set(fields) == {"vehicle", "powertrain"}
+    assert str(fields["vehicle"].type) == "Vehicle"
+    assert str(fields["powertrain"].type) == "Powertrain"
+
+
+def test_compose_merges_identical_query_field_redeclaration(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          vin: String
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type ServiceRecord {
+          vin: String
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[first_schema_path, second_schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+    )
+
+    fields = _query_fields(composed_schema)
+    assert set(fields) == {"vehicle"}
+    assert str(fields["vehicle"].type) == "Vehicle"
+
+
+def test_compose_rejects_incompatible_query_field_redeclaration(tmp_path: Path) -> None:
+    first_schema_path = tmp_path / "first.graphql"
+    first_schema_path.write_text(
+        """
+        type Query {
+          vehicle: Vehicle
+        }
+
+        type Vehicle {
+          vin: String
+        }
+        """,
+        encoding="utf-8",
+    )
+    second_schema_path = tmp_path / "second.graphql"
+    second_schema_path.write_text(
+        """
+        type Query {
+          vehicle: String
+        }
+
+        type ServiceRecord {
+          vin: String
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        compose_schemas_to_string(
+            schemas=[first_schema_path, second_schema_path],
+            root_type=None,
+            selection_query=None,
+            naming_config=None,
+            expanded_instances=False,
+        )
+
+
+ENUM_DEFAULTS_SCHEMA = """
+enum LengthUnit {
+  MILLIM
+  CENTIM
+}
+
+enum Color {
+  RED
+  BLUE
+}
+
+input VehicleFilter {
+  color: Color = RED
+}
+
+type Vehicle {
+  length(unit: LengthUnit = MILLIM): Float
+}
+
+type Query {
+  vehicle(filter: VehicleFilter): Vehicle
+}
+"""
+
+ENUM_VALUE_RENAMING_CONFIG = """
+enumValue: snake_case
+instanceTag: snake_case
+"""
+
+
+def read_default(input_value_node: InputValueDefinitionNode | None) -> Any:
+    assert input_value_node is not None
+    default_value_node = input_value_node.default_value
+    assert default_value_node is not None
+    return value_from_ast_untyped(default_value_node)
+
+
+def test_compose_keeps_enum_defaults(tmp_path: Path) -> None:
+    schema_path = tmp_path / "schema.graphql"
+    schema_path.write_text(ENUM_DEFAULTS_SCHEMA, encoding="utf-8")
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=None,
+        expanded_instances=False,
+    )
+
+    rebuilt_schema = build_schema(composed_schema)
+    vehicle_type = rebuilt_schema.type_map["Vehicle"]
+    vehicle_filter_type = rebuilt_schema.type_map["VehicleFilter"]
+    assert isinstance(vehicle_type, GraphQLObjectType)
+    assert isinstance(vehicle_filter_type, GraphQLInputObjectType)
+    unit_argument_node = vehicle_type.fields["length"].args["unit"].ast_node
+    color_field_node = vehicle_filter_type.fields["color"].ast_node
+    unit_default = read_default(unit_argument_node)
+    color_default = read_default(color_field_node)
+
+    assert unit_default == "MILLIM"
+    assert color_default == "RED"
+
+
+def test_compose_renames_enum_values_in_defaults_and_directive_usages(tmp_path: Path) -> None:
+    schema_str = """
+    directive @config(mode: Mode = ACTIVE) on OBJECT
+
+    enum Mode {
+      ACTIVE
+      PAUSED
+    }
+
+    enum LengthUnit {
+      MILLIM
+      CENTIM
+    }
+
+    input VehicleFilter {
+      unit: LengthUnit = CENTIM
+    }
+
+    type Vehicle @config(mode: PAUSED) {
+      length(unit: LengthUnit = MILLIM): Float
+    }
+
+    type Query {
+      vehicle(filter: VehicleFilter): Vehicle
+    }
+    """
+    schema_path = tmp_path / "schema.graphql"
+    schema_path.write_text(schema_str, encoding="utf-8")
+    naming_config_path = tmp_path / "naming.yaml"
+    naming_config_path.write_text(ENUM_VALUE_RENAMING_CONFIG, encoding="utf-8")
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=naming_config_path,
+        expanded_instances=False,
+    )
+
+    rebuilt_schema = build_schema(composed_schema)
+    config_directive = rebuilt_schema.get_directive("config")
+    vehicle_type = rebuilt_schema.type_map["Vehicle"]
+    vehicle_filter_type = rebuilt_schema.type_map["VehicleFilter"]
+    assert config_directive is not None
+    assert isinstance(vehicle_type, GraphQLObjectType)
+    assert isinstance(vehicle_filter_type, GraphQLInputObjectType)
+    mode_argument_node = config_directive.args["mode"].ast_node
+    unit_field_node = vehicle_filter_type.fields["unit"].ast_node
+    unit_argument_node = vehicle_type.fields["length"].args["unit"].ast_node
+    config_arguments = get_directive_arguments(vehicle_type, "config")
+
+    enum_values_in_use = {
+        "directive argument default": read_default(mode_argument_node),
+        "directive usage": config_arguments["mode"],
+        "input field default": read_default(unit_field_node),
+        "field argument default": read_default(unit_argument_node),
+    }
+
+    assert enum_values_in_use == {
+        "directive argument default": "active",
+        "directive usage": "paused",
+        "input field default": "centim",
+        "field argument default": "millim",
+    }
+
+
+def test_compose_renames_enum_values_and_input_field_names_in_list_and_object_defaults(tmp_path: Path) -> None:
+    schema_str = """
+    enum LengthUnit {
+      MILLIM
+      CENTIM
+    }
+
+    input VehicleFilter {
+      lengthUnit: LengthUnit
+      allowedUnits: [LengthUnit]
+    }
+
+    type Vehicle {
+      length(units: [LengthUnit] = [MILLIM, CENTIM]): Float
+      width(units: [LengthUnit] = MILLIM): Float
+    }
+
+    type Query {
+      vehicle(filter: VehicleFilter = {lengthUnit: CENTIM, allowedUnits: [MILLIM]}): Vehicle
+    }
+    """
+    naming_config_str = """
+    enumValue: snake_case
+    instanceTag: snake_case
+    field:
+      input: snake_case
+    """
+    schema_path = tmp_path / "schema.graphql"
+    schema_path.write_text(schema_str, encoding="utf-8")
+    naming_config_path = tmp_path / "naming.yaml"
+    naming_config_path.write_text(naming_config_str, encoding="utf-8")
+
+    composed_schema = compose_schemas_to_string(
+        schemas=[schema_path],
+        root_type=None,
+        selection_query=None,
+        naming_config=naming_config_path,
+        expanded_instances=False,
+    )
+
+    rebuilt_schema = build_schema(composed_schema)
+    vehicle_type = rebuilt_schema.type_map["Vehicle"]
+    query_type = rebuilt_schema.type_map["Query"]
+    assert isinstance(vehicle_type, GraphQLObjectType)
+    assert isinstance(query_type, GraphQLObjectType)
+    length_units_node = vehicle_type.fields["length"].args["units"].ast_node
+    width_units_node = vehicle_type.fields["width"].args["units"].ast_node
+    filter_node = query_type.fields["vehicle"].args["filter"].ast_node
+
+    defaults_in_use = {
+        "list default": read_default(length_units_node),
+        "single value for a list type": read_default(width_units_node),
+        "input object default": read_default(filter_node),
+    }
+
+    assert defaults_in_use == {
+        "list default": ["millim", "centim"],
+        "single value for a list type": "millim",
+        "input object default": {"length_unit": "centim", "allowed_units": ["millim"]},
+    }
 
 
 def test_check_correct_schema_flags_multiple_instance_tag_fields() -> None:
@@ -392,3 +1060,19 @@ def test_check_correct_schema_excludes_warning_severity_violations() -> None:
     schema = build_schema(schema_str)
     violations = check_correct_schema(schema)
     assert all(violation.severity == Severity.ERROR for violation in violations)
+
+
+@pytest.mark.parametrize("renames_enum_values", [False, True], ids=["plain", "renaming"])
+def test_check_correct_schema_accepts_valid_enum_defaults(tmp_path: Path, renames_enum_values: bool) -> None:
+    schema_path = tmp_path / "schema.graphql"
+    schema_path.write_text(ENUM_DEFAULTS_SCHEMA, encoding="utf-8")
+    naming_config_path: Path | None = None
+    if renames_enum_values:
+        naming_config_path = tmp_path / "naming.yaml"
+        naming_config_path.write_text(ENUM_VALUE_RENAMING_CONFIG, encoding="utf-8")
+    annotated_schema, _, _ = load_and_process_schema(schema_paths=[schema_path], naming_config_path=naming_config_path)
+
+    violations = check_correct_schema(annotated_schema.schema)
+    violation_codes = [violation.code for violation in violations]
+
+    assert violation_codes == []

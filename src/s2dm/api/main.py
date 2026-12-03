@@ -12,8 +12,10 @@ from s2dm.api.models.base import ErrorResponse
 from s2dm.api.routes import (
     avro,
     deps,
+    embeddings,
     filter,
     insights,
+    instance_tags,
     jsonschema,
     linkml,
     protobuf,
@@ -22,7 +24,12 @@ from s2dm.api.routes import (
     validate,
     vspec,
 )
-from s2dm.deps.resolve.errors import DependencyConfigError, DependencySourceError, DependencyUpstreamError
+from s2dm.deps.resolve.errors import (
+    DependencyArtifactError,
+    DependencyConfigError,
+    DependencySourceError,
+    DependencyUpstreamError,
+)
 
 app = FastAPI(
     title="S2DM Export API",
@@ -137,6 +144,16 @@ def dependency_source_error_handler(_request: Request, exc: DependencySourceErro
     return JSONResponse(status_code=422, content=error_response.model_dump())
 
 
+@app.exception_handler(DependencyArtifactError)
+def dependency_artifact_error_handler(_request: Request, exc: DependencyArtifactError) -> JSONResponse:
+    """Handle dependency artifacts that do not hold the expected files."""
+    error_message = str(exc)
+    error_response = ErrorResponse(error="DependencyArtifactError", message=error_message, details=None)
+    log.warning(f"Dependency artifact error: {exc}")
+    error_content = error_response.model_dump()
+    return JSONResponse(status_code=422, content=error_content)
+
+
 @app.exception_handler(DependencyUpstreamError)
 def dependency_upstream_error_handler(_request: Request, exc: DependencyUpstreamError) -> JSONResponse:
     """Handle upstream dependency provider errors."""
@@ -167,6 +184,8 @@ app.include_router(avro.router, prefix="/api/v1/export", tags=["export"])
 app.include_router(protobuf.router, prefix="/api/v1/export", tags=["export"])
 app.include_router(deps.router, prefix="/api/v1/deps", tags=["deps"])
 app.include_router(insights.router, prefix="/api/v1/insights", tags=["insights"])
+app.include_router(embeddings.router, prefix="/api/v1/embeddings", tags=["embeddings"])
 app.include_router(filter.router, prefix="/api/v1/schema", tags=["schema"])
 app.include_router(validate.router, prefix="/api/v1/schema", tags=["schema"])
+app.include_router(instance_tags.router, prefix="/api/v1/schema", tags=["schema"])
 app.include_router(query_validate.router, prefix="/api/v1/query", tags=["query"])

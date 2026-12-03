@@ -1,16 +1,19 @@
+import { InsightsHostDefaults } from "@insights-ui/hostDefaults";
+import { Heading } from "@shared-ui/components/heading";
 import { Loader2 } from "lucide-react";
 import { useEffect } from "react";
 import { Provider } from "react-redux";
+import { ConfirmPromptProvider } from "@/components/ConfirmPromptProvider";
 import { ExplorePane } from "@/components/ExplorePane";
 import { InputPane } from "@/components/InputPane";
 import { InsightsDetailsPane } from "@/components/InsightsDetailsPane";
+import { LedgerDetailsPane } from "@/components/ledger/LedgerDetailsPane";
 import { ResultPane } from "@/components/ResultPane";
-import { Heading } from "@/components/ui/heading";
 import { appStartup } from "@/store/app/appSlice";
 import { selectIsLoadingCapabilities } from "@/store/capabilities/capabilitiesSlice";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { store } from "@/store/store";
-import { selectExploreTab } from "@/store/ui/uiSlice";
+import { selectExploreTab, selectWorkspace } from "@/store/ui/uiSlice";
 
 declare module "react" {
 	interface InputHTMLAttributes<T> extends HTMLAttributes<T> {
@@ -21,6 +24,7 @@ declare module "react" {
 function AppContent() {
 	const dispatch = useAppDispatch();
 	const isLoadingCapabilities = useAppSelector(selectIsLoadingCapabilities);
+	const workspace = useAppSelector(selectWorkspace);
 	const exploreTab = useAppSelector(selectExploreTab);
 
 	useEffect(() => {
@@ -37,7 +41,9 @@ function AppContent() {
 	}
 
 	let rightPane = <ResultPane position="right" collapsible />;
-	if (exploreTab === "insights") {
+	if (workspace === "ledger") {
+		rightPane = <LedgerDetailsPane position="right" collapsible />;
+	} else if (exploreTab === "insights") {
 		rightPane = <InsightsDetailsPane position="right" collapsible />;
 	}
 
@@ -57,7 +63,11 @@ function AppContent() {
 function App() {
 	return (
 		<Provider store={store}>
-			<AppContent />
+			<InsightsHostDefaults selectableCards>
+				<ConfirmPromptProvider>
+					<AppContent />
+				</ConfirmPromptProvider>
+			</InsightsHostDefaults>
 		</Provider>
 	);
 }

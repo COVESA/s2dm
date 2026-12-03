@@ -1,7 +1,7 @@
-import { EnumUsageCard } from "@/components/explore/insights/EnumUsageCard";
-import { FieldsByTypeChart } from "@/components/explore/insights/FieldsByTypeChart";
-import { ScalarDistributionChart } from "@/components/explore/insights/ScalarDistributionChart";
-import { TabsContent } from "@/components/ui/tabs";
+import { EnumUsageCard } from "@insights-ui/components/EnumUsageCard";
+import { FieldsByTypeCard } from "@insights-ui/components/FieldsByTypeCard";
+import { ScalarDistributionCard } from "@insights-ui/components/ScalarDistributionCard";
+import { TabsContent } from "@shared-ui/components/tabs";
 
 export function CompositionTab() {
 	return (
@@ -10,8 +10,8 @@ export function CompositionTab() {
 			className="mt-0 flex min-h-0 flex-1 flex-col overflow-y-auto"
 		>
 			<div className="flex flex-col gap-4 p-4">
-				<FieldsByTypeChart />
-				<ScalarDistributionChart />
+				<FieldsByTypeCard />
+				<ScalarDistributionCard />
 				<EnumUsageCard />
 			</div>
 		</TabsContent>

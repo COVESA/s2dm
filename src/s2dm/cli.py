@@ -26,6 +26,7 @@ from s2dm import __version__, log
 from s2dm.concept.services import iter_all_concepts
 from s2dm.deps.helpers import (
     build_resolver_context,
+    compose_dependency_schemas,
     get_dependency_config_path,
     get_dependency_identity_path,
     load_dependency_config,
@@ -77,17 +78,30 @@ from s2dm.exporters.utils.schema_loader import (
 )
 from s2dm.exporters.utils.violations import Severity
 from s2dm.exporters.vspec import translate_to_vspec
+from s2dm.ledger import Ledger
 from s2dm.registry.concept_uris import create_concept_uri_model
 from s2dm.registry.search import NO_LIMIT_KEYWORDS, SearchResult, SKOSSearchService
 from s2dm.tools.constraint_checker import ConstraintChecker
 from s2dm.tools.diff_parser import DiffChange
+from s2dm.tools.embeddings.errors import EmbeddingsFileError, ModelResolutionError
+from s2dm.tools.embeddings.file import EmbeddingsFile, build_embeddings_file
+from s2dm.tools.embeddings.model import MODEL_CACHE_ROOT, load_model
+from s2dm.tools.embeddings.onnx_embedder import OnnxEmbedder, load_query_embedder
+from s2dm.tools.embeddings.search import rank_elements
+from s2dm.tools.embeddings.sources.factory import ModelSourceFactory
+from s2dm.tools.embeddings.sources.huggingface_source import (
+    DEFAULT_MODEL_REPO,
+    DEFAULT_MODEL_REVISION,
+    HuggingFaceReference,
+)
 from s2dm.tools.graphql_inspector import GraphQLInspector, requires_graphql_inspector
 from s2dm.tools.insights.concepts import compute_concepts
 from s2dm.tools.insights.coverage import compute_coverage
+from s2dm.tools.insights.models import InsightsBundle
 from s2dm.tools.insights.quality import compute_quality_issues
 from s2dm.tools.insights.relationships import compute_relationships
 from s2dm.tools.insights.summary import (
-    build_concepts_summary,
+    build_composition_summary,
     build_quality_summary,
     build_relationships_summary,
 )
@@ -101,6 +115,7 @@ from s2dm.units.sync import (
 )
 from s2dm.utils.download import download_url_to_temp
 from s2dm.utils.json_output import format_json_output
+from s2dm.utils.pydantic_file import read_json_model
 from s2dm.utils.url import is_url
 
 S2DM_HOME = Path.home() / ".s2dm"
@@ -247,6 +262,14 @@ output_option = click.option(
 )
 
 
+merge_shared_definitions_option = click.option(
+    "--merge-shared-definitions",
+    is_flag=True,
+    default=False,
+    help="Merge compatible directive and scalar shared definitions by selecting an existing superset.",
+)
+
+
 optional_output_option = click.option(
     "--output",
     "-o",
@@ -339,6 +362,14 @@ naming_config_option = click.option(
     "-n",
     type=click.Path(exists=True, path_type=Path),
     help="YAML file containing naming configuration",
+)
+
+ledger_option = click.option(
+    "--ledger",
+    "ledger_dir",
+    type=click.Path(exists=True, file_okay=False, dir_okay=True, path_type=Path),
+    help="Ledger directory (concepts.csv, contracts.csv) used to annotate types, fields, and enum values "
+    "with @modl directives.",
 )
 
 node_modules_path_option = click.option(
@@ -576,8 +607,21 @@ def deps_resolve(config_path: Path | None, identity_path: Path | None, clean: bo
     default=False,
     help="Prefix conflicting dependency types using preferred_prefix, falling back to metadata id.",
 )
+@merge_shared_definitions_option
+@click.option(
+    "--preserve-query-type",
+    is_flag=True,
+    default=False,
+    help="Keep the composed Query type in the output instead of omitting it.",
+)
 @output_option
-def deps_build(config_path: Path | None, auto_prefix: bool, output: Path) -> None:
+def deps_build(
+    config_path: Path | None,
+    auto_prefix: bool,
+    merge_shared_definitions: bool,
+    preserve_query_type: bool,
+    output: Path,
+) -> None:
     """Compose all vendored dependency schemas into a single output file."""
     working_directory = Path.cwd()
     resolved_config_path = config_path or get_dependency_config_path(working_directory)
@@ -586,40 +630,22 @@ def deps_build(config_path: Path | None, auto_prefix: bool, output: Path) -> Non
     try:
         dependency_config = load_dependency_config(resolved_config_path)
         validate_cached_dependency_workspace(dependency_config, working_directory)
-        selected_schema_contents, dependency_schema_inputs = load_vendored_dependency_schema_inputs(
+        dependency_schema_inputs = load_vendored_dependency_schema_inputs(
             dependency_config,
             vendor_root,
         )
-        schema_paths, type_name_conflicts = prepare_dependency_schemas_for_composition(
+        schema_paths = prepare_dependency_schemas_for_composition(
             dependency_schema_inputs,
-            selected_schema_contents,
             auto_prefix,
+            merge_shared_definitions=merge_shared_definitions,
         )
-        if type_name_conflicts:
-            log_conflict = log.info if auto_prefix else log.error
-            for conflict in type_name_conflicts:
-                dependency_labels = ", ".join(
-                    f"{dependency.name}@{dependency.version}" for dependency in conflict.dependencies_metadata
-                )
-                log_conflict(f"Multiple `{conflict.type_name}` types found in [{dependency_labels}]")
-            if not auto_prefix:
-                sys.exit(1)
 
-        composed_schema_str = compose_schemas_to_string(
-            schemas=schema_paths,
-            root_type=None,
-            selection_query=None,
-            naming_config=None,
-            expanded_instances=False,
-        )
+        composed_schema_str = compose_dependency_schemas(schema_paths, preserve_query_type)
         output.write_text(composed_schema_str)
         log.success(f"Successfully composed schema to {output}")
     except (OSError, RuntimeError, TypeError, ValueError, GraphQLError, ValidationError, yaml.YAMLError) as error:
         log.error(f"Dependency build failed: {error}")
         sys.exit(1)
-
-
-deps.add_command(deps_build, name="compose")
 
 
 @click.group()
@@ -643,7 +669,8 @@ def units() -> None:
     type=str,
     required=False,
     help=(
-        "QUDT version tag (e.g., 3.1.6). Defaults to the latest tag, falls back to 'main' when tags are unavailable."
+        "QUDT version tag, including the leading 'v' (e.g., v3.1.6), matching a tag in the "
+        "qudt-public-repo. Defaults to the latest tag, falls back to 'main' when tags are unavailable."
     ),
 )
 @units_directory_option
@@ -653,7 +680,13 @@ def units() -> None:
     help="Show what would be generated without actually writing files",
 )
 def units_sync(version: str | None, directory: Path, dry_run: bool) -> None:
-    """Fetch QUDT quantity kinds and generate GraphQL enums under the specified directory.
+    """Fetch a specific QUDT release and generate GraphQL enums under the specified directory.
+
+    Reads the given QUDT release and maps it onto GraphQL SDL enum structures: each
+    enum type corresponds to a specific quantity kind (e.g. `VelocityUnit`), and each
+    enum value is a possible unit for that quantity kind (e.g. `M_PER_SEC`). Elements
+    that are deprecated in the QUDT release (units or their quantity kind) are
+    intentionally not mapped and are ignored.
 
     Args:
         version: QUDT version tag. Defaults to the latest tag.
@@ -729,6 +762,12 @@ def insights() -> None:
 
 
 @click.group()
+def embeddings() -> None:
+    """Semantic search embeddings for schema elements."""
+    pass
+
+
+@click.group()
 def validate() -> None:
     """Diff commands for multiple input types."""
     pass
@@ -743,7 +782,8 @@ def playground() -> None:
 @playground.command(name="init")
 def playground_init() -> None:
     """Initialize the GUI playground by installing its dependencies and building it."""
-    playground_dir = Path.cwd() / "playground"
+    repository_dir = Path.cwd()
+    playground_dir = repository_dir / "playground"
 
     if not playground_dir.exists():
         log.error(f"Playground directory not found at {playground_dir}")
@@ -755,9 +795,10 @@ def playground_init() -> None:
 
     log.info("Installing playground dependencies...")
     try:
+        # The repository root is the npm workspace root that holds the playground's dependencies.
         subprocess.run(
             ["npm", "install"],
-            cwd=playground_dir,
+            cwd=repository_dir,
             check=True,
         )
         log.success("Dependencies installed successfully")
@@ -786,13 +827,14 @@ def playground_init() -> None:
 @playground.command(name="start")
 def playground_start() -> None:
     """Launch the GUI playground."""
-    playground_dir = Path.cwd() / "playground"
+    repository_dir = Path.cwd()
+    playground_dir = repository_dir / "playground"
 
     if not playground_dir.exists():
         log.error(f"Playground directory not found at {playground_dir}")
         sys.exit(1)
 
-    if not (playground_dir / "node_modules").exists():
+    if not (repository_dir / "node_modules").exists():
         log.error("node_modules not found. Run 's2dm playground init' first.")
         sys.exit(1)
 
@@ -914,15 +956,19 @@ def playground_start() -> None:
 @selection_query_option()
 @root_type_option
 @naming_config_option
+@ledger_option
 @output_option
 @expanded_instances_option
+@merge_shared_definitions_option
 def compose(
     schemas: list[Path],
     root_type: str | None,
     selection_query: Path | None,
     naming_config: Path | None,
+    ledger_dir: Path | None,
     output: Path,
     expanded_instances: bool,
+    merge_shared_definitions: bool,
 ) -> None:
     """Compose GraphQL schema files into a single output file."""
     _compose_schemas(
@@ -930,8 +976,10 @@ def compose(
         root_type=root_type,
         selection_query=selection_query,
         naming_config=naming_config,
+        ledger_dir=ledger_dir,
         output=output,
         expanded_instances=expanded_instances,
+        merge_shared_definitions=merge_shared_definitions,
     )
 
 
@@ -942,10 +990,13 @@ def _compose_schemas(
     naming_config: Path | None,
     output: Path,
     expanded_instances: bool,
+    ledger_dir: Path | None = None,
     source_map_value_resolver: Callable[[Path, str], str] | None = None,
     schema_selection_resolver: Callable[[Path], DocumentNode | None] | None = None,
+    merge_shared_definitions: bool = False,
 ) -> None:
     try:
+        ledger = Ledger.from_directory(ledger_dir) if ledger_dir is not None else None
         composed_schema_str = compose_schemas_to_string(
             schemas,
             root_type,
@@ -954,6 +1005,8 @@ def _compose_schemas(
             expanded_instances,
             source_map_value_resolver=source_map_value_resolver,
             schema_selection_resolver=schema_selection_resolver,
+            merge_shared_definitions=merge_shared_definitions,
+            ledger=ledger,
         )
 
         output.write_text(composed_schema_str)
@@ -2056,6 +2109,42 @@ def search_skos(ttl_file: Path, term: str, case_insensitive: bool, limit: str) -
     display_search_results(results, term, limit_value, total_count)
 
 
+@search.command(name="semantic")
+@click.option(
+    "--embeddings",
+    "-e",
+    "embeddings_path",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Embeddings file written by `s2dm embeddings build`.",
+)
+@click.option("--query", "-q", required=True, help="Free-text search query.")
+@click.option(
+    "--limit", "-l", type=click.IntRange(min=1), default=10, show_default=True, help="Maximum number of results."
+)
+def search_semantic(embeddings_path: Path, query: str, limit: int) -> None:
+    """Find schema elements by meaning, ranked by cosine similarity to the query.
+
+    The query is embedded with the same model that built the embeddings file. Prints the ranked
+    results as JSON: rank, score, and id, plus kind and description when the file was built with
+    --verbose-embeddings.
+    """
+    if not query.strip():
+        log.error("The query is empty")
+        sys.exit(1)
+    try:
+        embeddings_file = read_json_model(embeddings_path, EmbeddingsFile)
+        embedder = load_query_embedder(embeddings_file)
+        query_vector = embedder.embed_query(query)
+        hits = rank_elements(embeddings_file, query_vector, limit)
+    except (OSError, ValidationError, ModelResolutionError, EmbeddingsFileError) as error:
+        log.error(f"Semantic search failed: {error}")
+        sys.exit(1)
+    hit_rows = [hit.model_dump(exclude_none=True) for hit in hits]
+    hits_json = format_json_output(hit_rows)
+    click.echo(hits_json)
+
+
 # similar -> graphql
 @similar.command(name="graphql")
 @schema_option
@@ -2131,16 +2220,16 @@ def stats_graphql(schemas: list[Path]) -> None:
     log.print_dict(type_counts)
 
 
-# insights -> concepts
+# insights -> composition
 # ----------
-@insights.command(name="concepts")
+@insights.command(name="composition")
 @schema_option
-def insights_concepts(schemas: list[Path]) -> None:
-    """Show a compact concept summary for the schema."""
+def insights_composition(schemas: list[Path]) -> None:
+    """Show a compact composition summary for the schema."""
     graphql_schema = load_schema(schemas)
     concepts = compute_concepts(graphql_schema)
     quality = compute_quality_issues(graphql_schema)
-    click.echo(format_json_output(build_concepts_summary(concepts, quality)))
+    click.echo(format_json_output(build_composition_summary(concepts, quality)))
 
 
 # insights -> relationships
@@ -2166,6 +2255,96 @@ def insights_quality(schemas: list[Path]) -> None:
     coverage = compute_coverage(graphql_schema)
     quality = compute_quality_issues(graphql_schema)
     click.echo(format_json_output(build_quality_summary(coverage, quality, concepts)))
+
+
+@insights.command(name="export")
+@schema_option
+@click.option(
+    "--output",
+    "-o",
+    required=True,
+    type=click.Path(path_type=Path, dir_okay=False),
+    help="Write the full insight result bundle to this JSON file.",
+)
+def insights_export(schemas: list[Path], output: Path) -> None:
+    """Export full schema insight results for static consumers."""
+    graphql_schema = load_schema(schemas)
+    bundle = InsightsBundle(
+        concepts=compute_concepts(graphql_schema),
+        relationships=compute_relationships(graphql_schema),
+        coverage=compute_coverage(graphql_schema),
+        quality=compute_quality_issues(graphql_schema),
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(bundle.model_dump_json(indent=2) + "\n")
+    log.success(f"Insights written to {output}")
+
+
+@embeddings.command(name="build")
+@schema_option
+@click.option(
+    "--output",
+    "-o",
+    required=True,
+    type=click.Path(path_type=Path, dir_okay=False),
+    help="Write the embeddings file to this JSON path.",
+)
+@click.option(
+    "--model",
+    "model_repo",
+    default=DEFAULT_MODEL_REPO,
+    show_default=True,
+    help="Hugging Face repo of the embedding model. It must publish an ONNX file, tokenizer.json, and pooling info.",
+)
+@click.option(
+    "--revision",
+    help="Repo revision (commit sha) of the embedding model. Required with --model; the default model is pinned.",
+)
+@click.option(
+    "--full-size",
+    is_flag=True,
+    default=False,
+    help="Use the full-precision ONNX file instead of the 8-bit one.",
+)
+@click.option(
+    "--verbose-embeddings",
+    is_flag=True,
+    default=False,
+    help="Also store each element's kind and description, e.g. for inspecting search results.",
+)
+def embeddings_build(
+    schemas: list[Path],
+    output: Path,
+    model_repo: str,
+    revision: str | None,
+    full_size: bool,
+    verbose_embeddings: bool,
+) -> None:
+    """Embed every type, field, enum, and enum value of the schema for semantic search.
+
+    By default each element is stored by its id only. Use --verbose-embeddings to also store its kind and description.
+    The revision is recorded in the embeddings file and used again for search, so another model needs a pinned one.
+    """
+    if revision is None and model_repo != DEFAULT_MODEL_REPO:
+        raise click.UsageError("Provide --revision with --model.")
+
+    model_revision = revision or DEFAULT_MODEL_REVISION
+    graphql_schema = load_schema(schemas)
+    model_reference = HuggingFaceReference(repo=model_repo, revision=model_revision)
+    source_reference = model_reference.to_source_reference()
+    try:
+        source = ModelSourceFactory.create_source(source_reference, MODEL_CACHE_ROOT)
+        model = load_model(source, full_size)
+    except ModelResolutionError as error:
+        log.error(f"Embedding model unavailable: {error}")
+        sys.exit(1)
+    embedder = OnnxEmbedder(model)
+    embeddings_file = build_embeddings_file(graphql_schema, embedder, verbose_embeddings)
+    embeddings_json = embeddings_file.to_json()
+    element_count = len(embeddings_file.elements)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(embeddings_json + "\n")
+    log.success(f"Embeddings for {element_count} elements written to {output}")
 
 
 # ---------------------------------------------------------------------------
@@ -2241,6 +2420,7 @@ cli.add_command(check)
 cli.add_command(compose)
 cli.add_command(deps)
 cli.add_command(diff)
+cli.add_command(embeddings)
 
 export.add_command(avro)
 cli.add_command(export)

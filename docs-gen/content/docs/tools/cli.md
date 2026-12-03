@@ -47,6 +47,7 @@ dependencies:
     version: "1.0.0"
     source: "/absolute/path/to/dependency"
     artifact: "schema.graphql"
+    selection: "/path/to/selection/file"
 ```
 
 Each dependency entry contains:
@@ -55,6 +56,7 @@ Each dependency entry contains:
 - `version`: Dependency version, which must match `metadata.yaml`
 - `source`: Absolute local source directory or repository URL
 - `artifact`: Dependency artifact name, such as `schema.graphql`, `bundle.zip`, `bundle.tar`, `bundle.tar.gz`, or `bundle.tgz`
+- `selection` (optional): Path to a `.graphql` or `.gql` selection query file used to filter the dependency schema during `deps build`. Relative paths are resolved against the manifest directory, and the file must exist.
 
 For direct GraphQL dependencies, the artifact must be named `schema.graphql` and `metadata.yaml` must exist next to it. For archive dependencies, the archive must contain `metadata.yaml` at its root and exactly one file named `schema.graphql` anywhere in the archive.
 
@@ -69,6 +71,12 @@ For example, `source: "https://github.com/owner/repo"`, `version: "1.0.0"`, and 
 ```text
 https://github.com/owner/repo/releases/download/1.0.0/schema.graphql
 ```
+
+#### Versions and Releases
+
+A tag versions the release, and `metadata.yaml` must declare that same version for resolution to succeed. Every artifact in a release therefore carries the release's version.
+
+A release holding one artifact gives that artifact a version of its own. A release holding several gives all of them the same version.
 
 #### Identity File
 
@@ -152,18 +160,18 @@ dependencies:
 ### Build
 
 The `deps build` command composes vendored dependency schemas into a single GraphQL SDL output file.
-The same command is also available through the `deps compose` alias.
 
 #### Usage
 
 ```bash
-s2dm deps build [--config CONFIG_PATH] [--auto-prefix] --output <output_file>
+s2dm deps build [--config CONFIG_PATH] [--auto-prefix] [--preserve-query-type] --output <output_file>
 ```
 
 #### Options
 
 - `--config CONFIG_PATH`: Path to the dependency manifest YAML file (optional, defaults to `s2dm.deps.yaml` in the current working directory)
 - `--auto-prefix`: Prefix conflicting dependency types using `preferred_prefix`, falling back to the dependency metadata `id`
+- `--preserve-query-type`: Keep the composed `Query` type in the output instead of omitting it
 - `-o, --output OUTPUT`: Output file path for the composed schema (required)
 
 #### Behavior
@@ -174,6 +182,7 @@ s2dm deps build [--config CONFIG_PATH] [--auto-prefix] --output <output_file>
 - Detects duplicate type definitions across vendored dependencies.
 - Fails when duplicate type names are found and `--auto-prefix` is not used.
 - With `--auto-prefix`, rewrites conflicting type definitions and references before composing the final schema.
+- Validates the composed schema, then omits its `Query` type from the output unless `--preserve-query-type` is used.
 - Writes a single composed schema to the requested output path.
 
 #### Prerequisites
@@ -199,20 +208,20 @@ Compose vendored schemas and automatically rename conflicting types:
 s2dm deps build --output composed.graphql --auto-prefix
 ```
 
+##### Build and Keep the Query Type
+
+Compose vendored schemas and keep the merged `Query` type in the output:
+
+```bash
+s2dm deps build --output composed.graphql --preserve-query-type
+```
+
 ##### Build with a Custom Manifest
 
 Use an explicit dependency manifest path:
 
 ```bash
 s2dm deps build --config path/to/s2dm.deps.yaml --output composed.graphql
-```
-
-##### Alias Form
-
-Run the same command through its alias:
-
-```bash
-s2dm deps compose --output composed.-graphql
 ```
 
 ## Check Commands
@@ -281,6 +290,8 @@ s2dm compose -s <schema1> -s <schema2> -o <output_file>
 - `-q, --selection-query PATH`: GraphQL query file for filtering schema based on selected fields (optional)
 - `-n, --naming-config PATH`: YAML file with naming configuration for transforming type and field names (optional)
 - `-e, --expanded-instances`: Transform instance tag arrays into nested structures (optional)
+- `--merge-shared-definitions`: Automatically reconcile compatible shared directive and scalar definitions across schemas (optional)
+- `--ledger PATH`: Ledger directory used to annotate the schema with `@modl` directives (optional)
 - `-o, --output FILE`: Output file path (required)
 
 ### Examples
@@ -359,6 +370,176 @@ See [Expanded Instances](#expanded-instances) for details.
 ```bash
 s2dm compose -s schema.graphql --expanded-instances -o output.graphql
 ```
+
+### Shared Definitions
+
+Composing multiple schemas reconciles their shared directives, scalars, and enums into a single set, declared once. Identical declarations merge; conflicting ones stop the build with a message naming the definition and its source schemas. Add `--merge-shared-definitions` to also reconcile compatible differences — one schema adding an optional directive argument or location, or an enum declaring extra values or directives — by keeping the most complete declaration.
+
+```bash
+s2dm compose -s schema1.graphql -s schema2.graphql --merge-shared-definitions -o composed.graphql
+```
+
+For example, two schemas declare the same directive — one with an extra optional argument and location:
+
+```graphql
+# schema1.graphql
+directive @metadata(comment: String) on FIELD_DEFINITION
+
+# schema2.graphql
+directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT
+```
+
+With `--merge-shared-definitions`, the composed output keeps the most complete declaration:
+
+```graphql
+directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT
+```
+
+#### Enums
+
+Enums are reconciled by name, following the same rule. Two declarations of the same enum are considered **identical** when they list the same value names and apply the same directives — both to the enum and to each value. Value order and descriptions are ignored, so those never cause a difference. Identical declarations collapse to one even without `--merge-shared-definitions`; the flag only affects declarations that differ.
+
+When declarations of the same enum differ, the build stops with a conflict naming the enum and its source schemas (e.g. ``Multiple definitions of enum `Drivetrain` found in [schema1.graphql, schema2.graphql]``) — unless `--merge-shared-definitions` is set. With the flag, the composer keeps whichever declaration is a **superset** of every other:
+
+- it declares every value the others declare, and may add more; and
+- its directives — on the enum and on each shared value — include all of theirs, with matching argument values.
+
+**Extra values.** Given `enum Drivetrain { FWD RWD }` and `enum Drivetrain { FWD RWD AWD }`, the flag keeps the declaration listing every value:
+
+```graphql
+enum Drivetrain {
+  FWD
+  RWD
+  AWD
+}
+```
+
+**Extra directives.** A directive added to the enum or to one of its values is a superset in the same way. Given `enum Drivetrain { FWD RWD }` and `enum Drivetrain { FWD RWD @deprecated(reason: "legacy") }`, the flag keeps the annotated declaration:
+
+```graphql
+enum Drivetrain {
+  FWD
+  RWD @deprecated(reason: "legacy")
+}
+```
+
+**Irreconcilable declarations.** The flag only *selects* the most complete declaration among the inputs; it never synthesizes a new one by combining features. So when each declaration has something the other lacks — a value the other omits (`{ FWD RWD }` vs `{ FWD AWD }`), a directive the other omits, or the same directive with a different argument value (`@meta(note: "a")` vs `@meta(note: "b")`) — no declaration is a superset of the rest, and the build reports a conflict even with `--merge-shared-definitions`. Resolve it by editing one schema so its declaration is a true superset of the other.
+
+### Ledger Annotation
+
+Annotate the composed schema with `@modl` directives that link each object type, field, enum type, and enum value to its concept and contract in a [modl](https://github.com/COVESA/modl) ledger, matched by name.
+
+```bash
+s2dm compose -s schema.graphql --ledger ./ledger -o composed.graphql
+```
+
+Given a schema:
+
+```graphql
+type Car {
+  id: ID!
+}
+```
+
+and a ledger recording those elements:
+
+```csv
+# concepts.csv
+serial,concept_uri,current_label,previous_labels,kind,status,parent_uri,instances
+0,http://example/concepts/0,Car,,ENTITY,ACTIVE,,
+1,http://example/concepts/1,Car.id,,PROPERTY,ACTIVE,http://example/concepts/0,
+```
+
+```csv
+# contracts.csv
+serial,concept_uri,contract_uri,revision_uri,status
+0,http://example/concepts/0,http://example/contracts/0,http://example/revisions/0,ACTIVE
+1,http://example/concepts/1,http://example/contracts/1,http://example/revisions/1,ACTIVE
+```
+
+compose produces:
+
+```graphql
+type Car @modl(concept: "http://example/concepts/0", contract: "http://example/contracts/0") {
+  id: ID! @modl(concept: "http://example/concepts/1", contract: "http://example/contracts/1")
+}
+```
+
+**Note:** The ledger directory must contain the modl `concepts.csv`, `contracts.csv`, `revisions.csv`, `bindings.csv`, `revision_aspects.csv`, and `contract_references.csv` files. If the schema and ledger do not describe the same set of elements, the schema is composed without `@modl` annotations.
+
+## Embeddings Commands
+
+### Build
+
+The `embeddings build` command embeds every schema element for semantic search and writes them to one JSON file.
+
+#### Usage
+
+```bash
+s2dm embeddings build -s <schema_path> -o <output_file> [--model REPO] [--revision SHA] [--full-size] [--verbose-embeddings]
+```
+
+#### Options
+
+- `-s, --schema`: GraphQL schema file, directory, or URL (required, repeatable)
+- `-o, --output OUTPUT`: Output path of the embeddings JSON file (required)
+- `--model REPO`: Hugging Face repo of the embedding model (default: `MongoDB/mdbr-leaf-ir`)
+- `--revision SHA`: Repo revision of the embedding model; required with `--model` (default: a pinned commit of the default model). The revision is recorded in the embeddings file and loaded again for search, so use a commit sha, not a branch name.
+- `--full-size`: Use the model's full-precision ONNX file instead of its 8-bit one
+- `--verbose-embeddings`: Also store each element's kind and description, e.g. for inspecting search results
+
+#### Behavior
+
+- Embeds every object and interface type, field, enum, and enum value. Introspection types and the root types (`Query`, `Mutation`, `Subscription`) are skipped.
+- Each element is embedded as one sentence built from its name, its parent type, its field type, and its description. Enum values also include their enum's description.
+- Downloads the model from the Hugging Face Hub on first use into `~/.s2dm/models/<repo>/<revision>/` and reuses it afterwards. No token is needed for public models; `HF_TOKEN` is used when set.
+- Any model works whose repo publishes an ONNX file, `tokenizer.json`, and either a `sentence_embedding` output or a pooling module listed in `modules.json` (whose `config.json` sets CLS or mean pooling). Query and document prompts are read from `config_sentence_transformers.json` when present.
+- Writes the element ids, the model, and one normalized vector per element, stored as base64 float16. The model is recorded as its `source` (for example `{"kind": "huggingface", "repo": "MongoDB/mdbr-leaf-ir", "revision": "<sha>"}`) and the `settings` read from its files. With `--verbose-embeddings`, each element also carries its kind and description.
+- Exits with an error when the model cannot be downloaded or does not publish what is needed.
+
+#### Examples
+
+##### Build with the Default Model
+
+```bash
+s2dm embeddings build -s spec -o embeddings.json
+```
+
+##### Build with Another Model
+
+```bash
+s2dm embeddings build -s spec -o embeddings.json --model <model_name> --revision <commit_sha> --full-size
+```
+
+### Search
+
+The `search semantic` command finds schema elements by meaning in an embeddings file written by `embeddings build`.
+
+#### Usage
+
+```bash
+s2dm search semantic -e <embeddings_file> -q "<query>" [-l COUNT]
+```
+
+#### Options
+
+- `-e, --embeddings`: Embeddings file written by `s2dm embeddings build` (required)
+- `-q, --query`: Free-text search query (required)
+- `-l, --limit COUNT`: Maximum number of results, at least 1 (default: 10)
+
+#### Behavior
+
+- Embeds the query with the model recorded in the embeddings file and ranks every element by cosine similarity.
+- Prints the results as JSON, best first: `rank`, `score`, and `id`, plus `kind` and `description` when the file was built with `--verbose-embeddings`.
+- Exits with an error when the query is empty, the file cannot be read, the recorded model's source kind is not supported, or the recorded model is unavailable or no longer matches the file.
+
+#### Example
+
+```bash
+s2dm search semantic -e embeddings.json -q "is the driver's door ajar" -l 5
+```
+
+The query shares no word with a field such as `isOpen`; the match is by meaning.
 
 ## Export Commands
 
@@ -2235,7 +2416,7 @@ s2dm playground init
 
 - Validates that the `playground/` directory exists.
 - Validates that `playground/package.json` exists.
-- Runs `npm install` in `playground/`.
+- Runs `npm install` at the repository root. The root is an npm workspace, so the playground's dependencies are installed in the root `node_modules/`.
 - Runs `npm run build` in `playground/`.
 
 #### Example
@@ -2257,7 +2438,7 @@ s2dm playground start
 #### Behavior
 
 - Validates that the `playground/` directory exists.
-- Validates that `playground/node_modules/` exists (run `s2dm playground init` first).
+- Validates that `node_modules/` exists at the repository root (run `s2dm playground init` first).
 - Allocates free local ports for the API server and React dev server.
 - Starts FastAPI with `uvicorn s2dm.api.main:app --reload`.
 - Starts the React dev server with `npm run dev -- --port <port> --strictPort`.
@@ -2513,6 +2694,109 @@ The filtered schema will include:
 - Only directive definitions that are actually used in the filtered schema
 
 **Note:** The query must be valid against the schema. Root fields in the query (e.g., `vehicle`) must exist in the `Query` type of the schema.
+
+#### Picking Unreferenced Definitions
+
+Filtering keeps only the definitions the selected fields reach, so a scalar nobody selected, or a directive that does not appear on the retained slice, is dropped. The `@pick` directive on the selection query keeps them anyway.
+
+```graphql
+query Selection
+  @pick(
+    enums: ["FuelType", "VehicleStatus"]
+    scalars: ["DateTime"]
+    directives: ["constraint"]
+  ) {
+  vehicle {
+    id
+    model
+  }
+}
+```
+
+Each argument accepts three forms:
+
+- Absent: only referenced definitions are kept, so a query without the directive filters exactly as it did before.
+- An empty list, such as `scalars: []`: every definition of that kind is kept.
+- A list of names: those definitions are kept in addition to the referenced ones.
+
+An enum is always kept whole. There is no way to select a subset of its values, so filtering never changes what an enum means. To narrow the instances of an instance tag field, see [Picking Instances](#picking-instances).
+
+Selecting a directive keeps its definition only. It does not apply the directive to any field or type.
+
+A query that only picks definitions has no fields to name. Leave the selection set empty and s2dm reads it as selecting nothing, which is the usual case for a schema of units, enums or shared directives.
+
+```graphql
+query Selection
+  @pick(enums: ["Weekday", "MonthOfYear"], directives: []) {}
+```
+
+#### Picking Instances
+
+An instance tag field (see [Expanded Instances](#expanded-instances)) expands into every combination of its dimensions, except the ones the model excludes with `@instanceTag(exclude: ...)` (see [Excluding Instance Combinations](#excluding-instance-combinations)). Use `@pick` in the selection query to keep only some of these instances. Only the filtered schema changes. The model stays the same. This works for `--selection-query` and for the `selection` query of a dependency.
+
+`@pick` can go on the instance tag field, with a list of whole instances:
+
+```graphql
+query Selection {
+  vehicle {
+    doors {
+      position @pick(instances: ["ROW1.LEFT", "ROW1.RIGHT"]) {
+        row
+        side
+      }
+    }
+  }
+}
+```
+
+Or it can go on the dimensions, with a list of values:
+
+```graphql
+query Selection {
+  vehicle {
+    doors {
+      position {
+        row @pick(instances: ["ROW1"])
+        side
+      }
+    }
+  }
+}
+```
+
+Both queries keep `ROW1.LEFT` and `ROW1.RIGHT`.
+
+- On the instance tag field, write each instance like an `exclude` entry, for example `"ROW1.LEFT"`.
+- On a dimension, write values of its enum, for example `"ROW1"`. A dimension without `@pick` keeps all its values. The result has every combination of the kept values, except the combinations that the model already excludes. For example, `row @pick(instances: ["ROW1", "ROW2"])` with `side @pick(instances: ["LEFT"])` keeps `ROW1.LEFT` and `ROW2.LEFT`. To keep `ROW1.LEFT` and `ROW2.RIGHT` only, put `@pick` on the instance tag field.
+
+In the filtered schema, the instances that are not picked are added to the `exclude` list of the instance tag field:
+
+```graphql
+type Door {
+  position: DoorPosition @instanceTag(exclude: ["ROW2.LEFT", "ROW2.RIGHT"])
+}
+```
+
+The `exclude` list on the `@instanceTag` type does not change. Other fields that use the same type keep all their instances.
+
+The `instances` argument of `@pick` takes:
+
+- A list: s2dm keeps only the instances or values in the list.
+- An empty list (`instances: []`): s2dm keeps all instances, the same as without `@pick`.
+
+s2dm stops with an error when:
+
+- `@pick` is on a field that is not an instance tag field or one of its dimensions.
+- `@pick` is on an instance tag field and also on its dimensions. Use only one of the two.
+- Two `@pick` on the same instance tag field, or on the same dimension, have different lists. For example, if `Vehicle.doors` and `Cabin.doors` both have the type `[Door]`, then `vehicle.doors.position` and `vehicle.cabin.doors.position` both lead to `Door.position`, so their lists must be the same.
+- An instance on the instance tag field does not exist, or the model already excludes it.
+- A value in the `@pick` list of a dimension is not a value of the dimension enum.
+- The `@pick` lists of the dimensions keep no instance, because the model already excludes every combination of the picked values.
+- The query does not select every dimension of the instance tag type. The filtered schema keeps only the selected dimensions, so the `exclude` entries would not match the instances. An empty list (`instances: []`) excludes nothing, so it does not need every dimension.
+
+**Note:** `@pick` changes the output instances only when the command expands instances (`--expanded-instances`). Without the flag, it only adds the instances that are not picked to the `exclude` list of the instance tag field.
+
+**Note:** `@pick` comes from s2dm, not from the model. s2dm removes it from the query before it checks the query against the schema. Other GraphQL tools do not know `@pick` and report it as an unknown directive.
 
 ### Root Type Filtering
 
@@ -2787,7 +3071,7 @@ enum SideEnum {
 }
 ```
 
-An instance tag can be backed either by an object type (`DoorPosition`, whose enum fields form a multi-dimensional cartesian product) or directly by an enum (`MirrorPosition`, a single dimension marked with `@instanceTag` on the enum itself).
+An instance tag can be backed either by an object type (`DoorPosition`, whose enum fields are its dimensions and form a multi-dimensional cartesian product) or directly by an enum (`MirrorPosition`, a single dimension marked with `@instanceTag` on the enum itself). A field with `@instanceTag` whose type is an instance tag, such as `Door.doorPosition` or `Mirror.position`, is an instance tag field.
 
 **Without `--expanded-instances` (default):**
 
