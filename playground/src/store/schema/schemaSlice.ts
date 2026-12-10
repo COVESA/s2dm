@@ -17,6 +17,7 @@ export interface SchemaState {
 	/** The paths of the source files that the last successful compose used. */
 	composedFilePaths: string[];
 	includeBuiltDependencies: boolean;
+	mergeSharedDefinitions: boolean;
 	importError: string | null;
 }
 
@@ -27,6 +28,7 @@ const initialState: SchemaState = {
 	sourceFiles: [],
 	composedFilePaths: [],
 	includeBuiltDependencies: false,
+	mergeSharedDefinitions: false,
 	importError: null,
 };
 
@@ -54,6 +56,9 @@ const schemaSlice = createSlice({
 		setIncludeBuiltDependencies: (state, action: PayloadAction<boolean>) => {
 			state.includeBuiltDependencies = action.payload;
 		},
+		setMergeSharedDefinitions: (state, action: PayloadAction<boolean>) => {
+			state.mergeSharedDefinitions = action.payload;
+		},
 		setImportError: (state, action: PayloadAction<string | null>) => {
 			state.importError = action.payload;
 		},
@@ -67,6 +72,7 @@ export const {
 	setSourceFiles,
 	setComposedFilePaths,
 	setIncludeBuiltDependencies,
+	setMergeSharedDefinitions,
 	setImportError,
 	resetSchema,
 } = schemaSlice.actions;
@@ -82,6 +88,8 @@ export const selectComposedFilePaths = (state: RootState) =>
 	state.schema.composedFilePaths;
 export const selectIncludeBuiltDependencies = (state: RootState) =>
 	state.schema.includeBuiltDependencies;
+export const selectMergeSharedDefinitions = (state: RootState) =>
+	state.schema.mergeSharedDefinitions;
 export const selectImportError = (state: RootState) => state.schema.importError;
 
 export default schemaSlice.reducer;

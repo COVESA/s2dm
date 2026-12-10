@@ -4,6 +4,7 @@ import { mapImportedFilesToSchemaInputs } from "@/api/schemaInputs";
 import type { SchemaReference, ValidateSchemaResponse } from "@/api/types";
 import { selectComposedSources } from "@/store/schema/composedSources";
 import {
+	selectMergeSharedDefinitions,
 	setComposedFilePaths,
 	setOriginalSchema,
 } from "@/store/schema/schemaSlice";
@@ -41,10 +42,14 @@ function* validateAndComposeWorker() {
 
 	try {
 		const schemas = mapImportedFilesToSchemaInputs(sources);
+		const mergeSharedDefinitions: boolean = yield select(
+			selectMergeSharedDefinitions,
+		);
 
 		const response: ValidateSchemaResponse = yield call(
 			validateSchemas,
 			schemas,
+			mergeSharedDefinitions,
 		);
 		const composedSchema = response.result[0] || "";
 		const reference: SchemaReference = {

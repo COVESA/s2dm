@@ -20,6 +20,7 @@ import type {
 	ReleasePage,
 	SaveDependenciesConfigRequest,
 	SchemaInput,
+	SchemasRequest,
 	ValidateSchemaRequest,
 	ValidateSchemaResponse,
 } from "@/api/types";
@@ -63,9 +64,13 @@ function isNotFoundError(error: unknown): boolean {
 
 export async function validateSchemas(
 	schemas: SchemaInput[],
+	mergeSharedDefinitions: boolean,
 ): Promise<ValidateSchemaResponse> {
 	try {
-		const request: ValidateSchemaRequest = { schemas };
+		const request: ValidateSchemaRequest = {
+			schemas,
+			merge_shared_definitions: mergeSharedDefinitions,
+		};
 		return await apiClient.post<ValidateSchemaResponse>(
 			"/api/v1/schema/validate",
 			request,
@@ -175,6 +180,7 @@ export async function resolveDependencies(clean: boolean): Promise<string[]> {
 export async function composeDependencies(
 	autoPrefix: boolean,
 	preserveQueryType: boolean,
+	mergeSharedDefinitions: boolean,
 ): Promise<string> {
 	try {
 		const response = await apiClient.post<ExportResponse>(
@@ -182,6 +188,7 @@ export async function composeDependencies(
 			{
 				auto_prefix: autoPrefix,
 				preserve_query_type: preserveQueryType,
+				merge_shared_definitions: mergeSharedDefinitions,
 			},
 		);
 		return response.result[0] ?? "";
@@ -243,7 +250,7 @@ async function postSchemas<TResponse>(
 	schemas: SchemaInput[],
 ): Promise<TResponse> {
 	try {
-		const request: ValidateSchemaRequest = { schemas };
+		const request: SchemasRequest = { schemas };
 		return await apiClient.post<TResponse>(endpoint, request);
 	} catch (error) {
 		return handleApiError(error);

@@ -1,4 +1,3 @@
-import type { CheckedState } from "@radix-ui/react-checkbox";
 import { useId } from "react";
 import {
 	type CheckboxOption,
@@ -9,6 +8,7 @@ import {
 	setCleanBeforeResolve,
 } from "@/store/deps/resolve/resolveSlice";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { createCheckedChangeHandler } from "@/utils/createCheckedChangeHandler";
 
 type ResolveOptionsPopoverProps = {
 	disabled: boolean;
@@ -21,10 +21,10 @@ export function ResolveOptionsPopover({
 	const cleanBeforeResolve = useAppSelector(selectCleanBeforeResolve);
 	const idPrefix = useId();
 
-	const handleCleanBeforeResolveChange = (checked: CheckedState) => {
-		const cleanBeforeResolveAction = setCleanBeforeResolve(checked === true);
-		dispatch(cleanBeforeResolveAction);
-	};
+	const handleCleanBeforeResolveChange = createCheckedChangeHandler(
+		dispatch,
+		setCleanBeforeResolve,
+	);
 
 	const resolveOptions: CheckboxOption[] = [
 		{

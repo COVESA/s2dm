@@ -17,6 +17,7 @@ export interface DepsComposeState {
 	error: string | null;
 	autoPrefix: boolean;
 	preserveQueryType: boolean;
+	mergeSharedDefinitions: boolean;
 }
 
 const initialState: DepsComposeState = {
@@ -26,6 +27,7 @@ const initialState: DepsComposeState = {
 	error: null,
 	autoPrefix: false,
 	preserveQueryType: false,
+	mergeSharedDefinitions: false,
 };
 
 const composeSlice = createSlice({
@@ -42,6 +44,12 @@ const composeSlice = createSlice({
 		},
 		setPreserveQueryType: (state, action: PayloadAction<boolean>) => {
 			state.preserveQueryType = action.payload;
+		},
+		setDependenciesMergeSharedDefinitions: (
+			state,
+			action: PayloadAction<boolean>,
+		) => {
+			state.mergeSharedDefinitions = action.payload;
 		},
 		composeDependenciesSuccess: (state, action: PayloadAction<string>) => {
 			state.isComposing = false;
@@ -79,6 +87,7 @@ export const {
 	clearComposeMessage,
 	setAutoPrefix,
 	setPreserveQueryType,
+	setDependenciesMergeSharedDefinitions,
 } = composeSlice.actions;
 
 export const selectIsComposing = (state: RootState) =>
@@ -94,5 +103,7 @@ export const selectAutoPrefix = (state: RootState) =>
 	state.depsCompose.autoPrefix;
 export const selectPreserveQueryType = (state: RootState) =>
 	state.depsCompose.preserveQueryType;
+export const selectDependenciesMergeSharedDefinitions = (state: RootState) =>
+	state.depsCompose.mergeSharedDefinitions;
 
 export default composeSlice.reducer;

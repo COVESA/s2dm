@@ -22,7 +22,11 @@ def validate_schema(request: ValidateSchemaRequest) -> ValidateSchemaResponse:
     def process_request() -> list[str]:
         schema_paths = [process_schema_input(schema_input) for schema_input in request.schemas]
 
-        schema, source_map = load_schema_with_source_map(schema_paths, naming_config=None)
+        schema, source_map = load_schema_with_source_map(
+            schema_paths,
+            naming_config=None,
+            merge_shared_definitions=request.merge_shared_definitions,
+        )
 
         validate_schema_or_raise(schema)
 
