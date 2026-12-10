@@ -124,14 +124,18 @@ function NodeView({
 	const groups = node.groups;
 	const hasChildren = groups.length > 0;
 
-	// Ancestors stay open so the selection is always reachable.
+	// Ancestors open by default so the selection is reachable. The user can
+	// still close them.
 	const holdsSelectionBelow = ancestry.has(chainNodeKey(node)) && !isSelected;
 	const budget = isSelected ? CHAIN_AUTO_EXPAND_DEPTH : autoOpenRemaining;
 	const openByDefault = holdsSelectionBelow || budget > 0;
-	const isOpen =
-		hasChildren && (holdsSelectionBelow || (override ?? openByDefault));
+	const isOpen = hasChildren && (override ?? openByDefault);
 
-	const handleClick = () => {
+	const handleToggle = () => {
+		setOverride((previousOverride) => !(previousOverride ?? openByDefault));
+	};
+
+	const handleSelect = () => {
 		if (!isSelected) {
 			onSelect(node.table, node.record);
 			return;
@@ -139,39 +143,58 @@ function NodeView({
 		if (!hasChildren) {
 			return;
 		}
-		setOverride(!(override ?? openByDefault));
+		handleToggle();
 	};
 
-	let chevron: React.ReactNode = <span className="h-3 w-3 shrink-0" />;
+	let toggle: React.ReactNode = <span className="h-5 w-5 shrink-0" />;
 	if (hasChildren) {
-		const Chevron = isOpen ? ChevronDown : ChevronRight;
-		chevron = <Chevron className="h-3 w-3 shrink-0 text-muted-foreground" />;
+		let Chevron = ChevronRight;
+		let toggleLabel = "Expand";
+		if (isOpen) {
+			Chevron = ChevronDown;
+			toggleLabel = "Collapse";
+		}
+		toggle = (
+			<button
+				type="button"
+				onClick={handleToggle}
+				className="flex shrink-0 cursor-pointer items-center justify-center rounded-sm p-1 text-muted-foreground hover:text-foreground"
+				aria-expanded={isOpen}
+				aria-label={toggleLabel}
+				title={toggleLabel}
+			>
+				<Chevron className="h-3 w-3" />
+			</button>
+		);
 	}
 
 	return (
 		<div className="flex flex-col gap-1">
-			<button
-				type="button"
-				onClick={handleClick}
+			<div
 				style={{ marginLeft: `${depth * 12}px` }}
 				className={cn(
-					"flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors",
+					"flex items-center gap-1 rounded-md border pr-2 pl-1 transition-colors",
 					isSelected
 						? "border-primary bg-sky-500/10"
 						: "border-transparent hover:bg-muted",
 				)}
-				aria-current={isSelected ? "true" : undefined}
-				aria-expanded={hasChildren ? isOpen : undefined}
-				title={`${typeName} ${displayName}`}
 			>
-				{chevron}
-				<span className="min-w-0 truncate font-mono text-sm text-muted-foreground">
-					{typeName}
-				</span>
-				<span className="min-w-0 flex-1 truncate font-mono text-sm">
-					{displayName}
-				</span>
-			</button>
+				{toggle}
+				<button
+					type="button"
+					onClick={handleSelect}
+					className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 text-left"
+					aria-current={isSelected ? "true" : undefined}
+					title={`${typeName} ${displayName}`}
+				>
+					<span className="min-w-0 truncate font-mono text-sm text-muted-foreground">
+						{typeName}
+					</span>
+					<span className="min-w-0 flex-1 truncate font-mono text-sm">
+						{displayName}
+					</span>
+				</button>
+			</div>
 
 			{isOpen &&
 				groups.map((group) => (
