@@ -24,7 +24,7 @@ dependencies = [
     "inflect>=7.0.0,<7.7",
     "requests>=2.34.2,<2.35",
     "packaging>=24.0,<26.4",
-    "fastapi>=0.115.0,<0.163",
+    "fastapi>=0.115.0,<0.166",
     "uvicorn[standard]>=0.30.0,<0.55",
     "linkml-runtime>=1.10.0,<1.13",
     "ddmodl==0.8.1",
