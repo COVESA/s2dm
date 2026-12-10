@@ -30,7 +30,7 @@ dependencies = [
     "ddmodl==0.8.1",
     "onnxruntime>=1.31.0,<1.32",
     "tokenizers>=0.23.3,<0.24",
-    "huggingface-hub>=1.16.1,<1.17",
+    "huggingface-hub>=1.16.1,<2.7",
     "httpx>=0.28.0,<0.29",
     "numpy>=2.4.6,<2.6",
     "boltons>=26.2.0,<26.3",
