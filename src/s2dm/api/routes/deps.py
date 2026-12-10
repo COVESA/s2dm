@@ -4,7 +4,6 @@ from fastapi import APIRouter, Query, Response
 from fastapi.responses import JSONResponse
 
 from s2dm.api.config import COMMON_RESPONSES
-from s2dm.api.errors import ResourceNotFoundError
 from s2dm.api.models.base import ApiResponse, ErrorResponse
 from s2dm.api.models.deps import (
     BuildDependenciesRequest,
@@ -31,12 +30,6 @@ from s2dm.api.services.deps_service import (
 )
 from s2dm.api.services.response_service import execute_and_respond
 from s2dm.deps.models import ReleasePage
-from s2dm.deps.resolve.errors import (
-    DependencyConfigError,
-    DependencyInternalError,
-    DependencySourceError,
-    DependencyUpstreamError,
-)
 
 CONFIG_RESPONSES = {
     **COMMON_RESPONSES,
@@ -126,13 +119,7 @@ def remove_dependencies_identities() -> Response:
 @router.post("/resolve", status_code=204, responses=RESOLVE_RESPONSES)
 def resolve_dependencies(request: ResolveDependenciesRequest) -> Response:
     """Resolve dependencies in the API-managed workspace."""
-    try:
-        warnings = resolve_api_dependencies(request.clean)
-    except (DependencyConfigError, DependencySourceError, DependencyUpstreamError, ResourceNotFoundError):
-        # Will be handled by the global exception handler. No need to wrap the error here.
-        raise
-    except Exception as error:
-        raise DependencyInternalError from error
+    warnings = resolve_api_dependencies(request.clean)
 
     if not warnings:
         return Response(status_code=204)

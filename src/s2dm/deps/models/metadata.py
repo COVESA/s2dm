@@ -2,7 +2,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from s2dm.deps.models.common import DependencyName, DependencyVersion, RequiredString, load_yaml_mapping
+from s2dm.deps.models.common import DependencyName, DependencyVersion, RequiredString
+from s2dm.utils.pydantic_file import read_yaml_model
 
 
 class DependencyMetadata(BaseModel):
@@ -35,5 +36,4 @@ class DependencyMetadata(BaseModel):
     @classmethod
     def load(cls, path: Path) -> "DependencyMetadata":
         """Load dependency metadata from the metadata file."""
-        mapping = load_yaml_mapping(path, "Dependency metadata root")
-        return cls.model_validate(mapping)
+        return read_yaml_model(path, cls)

@@ -9,9 +9,9 @@ from s2dm.deps.models.common import (
     DependencyVersion,
     RequiredString,
     create_absolute_path_validator,
-    load_yaml_mapping,
     validate_required_string,
 )
+from s2dm.utils.pydantic_file import read_yaml_model
 
 LocalDependencySource = Annotated[Path, create_absolute_path_validator("`source`")]
 RemoteDependencySource = str
@@ -106,5 +106,5 @@ class DependencyConfig(BaseModel):
     @classmethod
     def load(cls, path: Path) -> "DependencyConfig":
         """Load dependency configuration from a YAML file."""
-        mapping = load_yaml_mapping(path, "Dependency config root")
-        return cls.model_validate(mapping, context={"config_directory": path.parent.resolve()})
+        config_directory = path.parent.resolve()
+        return read_yaml_model(path, cls, context={"config_directory": config_directory})

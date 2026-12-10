@@ -1,8 +1,9 @@
 """Core API tests for health, capabilities, and error handling."""
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import requests
 from fastapi.testclient import TestClient
 from graphql import GraphQLError, GraphQLSyntaxError, Source
 from rdflib.plugin import PluginException
@@ -136,14 +137,47 @@ class TestExceptionHandlers:
         data = response.json()
         assert data["error"] == "FileNotFound"
 
-    def test_runtime_error_returns_400(self, test_client: TestClient) -> None:
-        """RuntimeError is mapped to 400."""
-        with patch("s2dm.api.routes.avro.load_validated_schema", side_effect=RuntimeError("download failed")):
-            response = test_client.post("/api/v1/export/avro/schema", json=self._valid_avro_request())
+    def test_runtime_error_returns_500(self) -> None:
+        """RuntimeError is mapped to 500."""
+        with (
+            patch("s2dm.api.routes.avro.load_validated_schema", side_effect=RuntimeError("server failure")),
+            TestClient(app, raise_server_exceptions=False) as non_raising_client,
+        ):
+            response = non_raising_client.post("/api/v1/export/avro/schema", json=self._valid_avro_request())
 
-        assert response.status_code == 400
+        assert response.status_code == 500
         data = response.json()
-        assert data["error"] == "RuntimeError"
+        assert data["error"] == "ServerError"
+
+    def test_schema_url_access_failure_returns_422(self, test_client: TestClient) -> None:
+        """A schema URL that the server rejects is mapped to 422 DownloadSourceError."""
+        failed_response = MagicMock()
+        failed_response.raise_for_status = MagicMock(
+            side_effect=requests.HTTPError(response=MagicMock(status_code=404))
+        )
+        request_payload = {
+            **self._valid_avro_request(),
+            "schemas": [{"type": "url", "url": "https://example.com/schema.graphql"}],
+        }
+
+        with patch("s2dm.utils.download.requests.get", return_value=failed_response):
+            response = test_client.post("/api/v1/export/avro/schema", json=request_payload)
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "DownloadSourceError"
+
+    def test_schema_url_network_failure_returns_502(self, test_client: TestClient) -> None:
+        """A schema URL download that fails in the network is mapped to 502 DownloadUpstreamError."""
+        request_payload = {
+            **self._valid_avro_request(),
+            "schemas": [{"type": "url", "url": "https://example.com/schema.graphql"}],
+        }
+
+        with patch("s2dm.utils.download.requests.get", side_effect=requests.ConnectionError("unreachable")):
+            response = test_client.post("/api/v1/export/avro/schema", json=request_payload)
+
+        assert response.status_code == 502
+        assert response.json()["error"] == "DownloadUpstreamError"
 
     def test_type_error_returns_422(self, test_client: TestClient) -> None:
         """TypeError is mapped to 422 ValidationError."""
@@ -192,3 +226,19 @@ class TestExceptionHandlers:
         assert response.status_code == 500
         data = response.json()
         assert data["error"] == "ServerError"
+
+    def test_unhandled_exception_reply_carries_cors_headers(self) -> None:
+        """The 500 reply carries the CORS headers for an allowed origin."""
+        origin = "http://localhost:5173"
+        with (
+            patch("s2dm.api.routes.avro.load_validated_schema", side_effect=Exception("unexpected")),
+            TestClient(app, raise_server_exceptions=False) as non_raising_client,
+        ):
+            response = non_raising_client.post(
+                "/api/v1/export/avro/schema",
+                json=self._valid_avro_request(),
+                headers={"Origin": origin},
+            )
+
+        assert response.status_code == 500
+        assert response.headers["access-control-allow-origin"] == origin

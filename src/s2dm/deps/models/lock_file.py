@@ -18,6 +18,7 @@ from s2dm.deps.models.common import (
     create_absolute_path_validator,
     validate_required_string,
 )
+from s2dm.utils.pydantic_file import read_yaml_model
 from s2dm.utils.url import is_url
 
 ResolvedLocalPath = Annotated[Path, create_absolute_path_validator("`resolved_path`")]
@@ -64,8 +65,7 @@ class DependencyLockFile(BaseModel):
     @classmethod
     def load(cls, path: Path) -> "DependencyLockFile":
         """Load dependency lock data from disk."""
-        lock_data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        return cls.model_validate(lock_data)
+        return read_yaml_model(path, cls)
 
     def save(self, path: Path) -> None:
         """Write the dependency lock file to disk."""

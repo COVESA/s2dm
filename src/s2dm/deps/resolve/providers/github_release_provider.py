@@ -9,9 +9,8 @@ from s2dm.deps.models.github_release import GITHUB_RELEASE_LIST_ADAPTER, GitHubR
 from s2dm.deps.resolve.errors import DependencyConfigError, DependencySourceError, DependencyUpstreamError
 from s2dm.deps.resolve.providers.factory import ReleaseProviderFactory
 from s2dm.deps.resolve.providers.release_provider import ReleaseProvider
-from s2dm.utils.download import download_url_to_path
+from s2dm.utils.download import DownloadSourceError, DownloadUpstreamError, download_url_to_path, is_access_failure
 
-ACCESS_FAILURE_STATUS_CODES = frozenset({401, 403, 404})
 API_VERSIONED_PATH = "api/v3"
 ASSET_ACCEPT_HEADER_VALUE = "application/octet-stream"
 GITHUB_API_BASE_URL = "https://api.github.com"
@@ -154,7 +153,7 @@ class GitHubReleaseProvider(ReleaseProvider):
                     resource_label=resource_label,
                     overwrite=False,
                 )
-            except RuntimeError as error:
+            except (DownloadSourceError, DownloadUpstreamError) as error:
                 raise self._translate_download_error(
                     error=error,
                     repository=download_context.repository,
@@ -177,7 +176,7 @@ class GitHubReleaseProvider(ReleaseProvider):
                     "Accept": ASSET_ACCEPT_HEADER_VALUE,
                 },
             )
-        except RuntimeError as error:
+        except (DownloadSourceError, DownloadUpstreamError) as error:
             raise self._translate_download_error(
                 error=error,
                 repository=download_context.repository,
@@ -217,44 +216,34 @@ class GitHubReleaseProvider(ReleaseProvider):
             return None
         return "/".join(path_segments[:2])
 
-    def _is_access_failure(self, error: requests.RequestException) -> bool:
-        response = error.response
-        return response is not None and response.status_code in ACCESS_FAILURE_STATUS_CODES
-
     def _translate_download_error(
         self,
-        error: RuntimeError,
+        error: DownloadSourceError | DownloadUpstreamError,
         repository: str,
         version: str,
         asset_name: str,
     ) -> DependencySourceError | DependencyUpstreamError:
-        cause = error.__cause__
-        if isinstance(cause, requests.RequestException):
-            return self._translate_request_error(
-                error=cause,
-                repository=repository,
-                version=version,
-                asset_name=asset_name,
-            )
-        return DependencyUpstreamError(self._build_upstream_message(repository, version, error, asset_name=asset_name))
+        failure_message = self._build_failure_message(repository, version, error, asset_name=asset_name)
+        if isinstance(error, DownloadSourceError):
+            return DependencySourceError(failure_message)
+        return DependencyUpstreamError(failure_message)
 
     def _translate_request_error(
         self,
         error: requests.RequestException,
         repository: str,
         version: str,
-        asset_name: str | None = None,
     ) -> DependencySourceError | DependencyUpstreamError:
-        if self._is_access_failure(error):
-            return DependencySourceError(self._build_source_message(repository, version, asset_name=asset_name))
-        return DependencyUpstreamError(self._build_upstream_message(repository, version, error, asset_name=asset_name))
+        if is_access_failure(error):
+            return DependencySourceError(self._build_source_message(repository, version))
+        return DependencyUpstreamError(self._build_failure_message(repository, version, error))
 
     def _translate_release_list_error(
         self,
         error: requests.RequestException,
         repository: str,
     ) -> DependencySourceError | DependencyUpstreamError:
-        if self._is_access_failure(error):
+        if is_access_failure(error):
             source_message = self._build_release_list_source_message(repository)
             return DependencySourceError(source_message)
         upstream_message = self._build_release_list_upstream_message(repository, error)
@@ -268,14 +257,13 @@ class GitHubReleaseProvider(ReleaseProvider):
     def _build_release_list_upstream_message(self, repository: str, error: Exception) -> str:
         return f"Failed to load releases for '{repository}': {error}"
 
-    def _build_source_message(self, repository: str, version: str, asset_name: str | None = None) -> str:
-        resource_label = self._build_resource_label(asset_name)
+    def _build_source_message(self, repository: str, version: str) -> str:
         return (
-            f"Unable to access {resource_label} for '{repository}' version '{version}'. "
+            f"Unable to access dependency release metadata for '{repository}' version '{version}'. "
             "The dependency may not exist or may require authentication."
         )
 
-    def _build_upstream_message(
+    def _build_failure_message(
         self,
         repository: str,
         version: str,
@@ -285,8 +273,3 @@ class GitHubReleaseProvider(ReleaseProvider):
         if asset_name is None:
             return f"Failed to load dependency release metadata for '{repository}' version '{version}': {error}"
         return f"Failed to download dependency asset '{asset_name}' for '{repository}' version '{version}': {error}"
-
-    def _build_resource_label(self, asset_name: str | None) -> str:
-        if asset_name is None:
-            return "dependency release metadata"
-        return f"dependency asset '{asset_name}'"

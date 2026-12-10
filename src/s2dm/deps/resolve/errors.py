@@ -16,7 +16,3 @@ class DependencyArtifactError(DependencySourceError):
 
 class DependencyUpstreamError(DependencyResolutionError):
     """Dependency resolution failed because an upstream dependency provider could not be used."""
-
-
-class DependencyInternalError(Exception):
-    """Dependency resolution failed unexpectedly due to an internal error."""
