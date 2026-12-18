@@ -121,7 +121,8 @@ def download_rdf_to_temp(url: str, max_size_mb: int = 50) -> Path:
         Path to the downloaded temporary file.
 
     Raises:
-        RuntimeError: If the download fails or the file exceeds the size limit.
+        DownloadSourceError: If the server rejects the URL or the file exceeds the size limit.
+        DownloadUpstreamError: If the download fails for any other reason.
     """
     url_suffix = Path(urlparse(url).path).suffix.lower()
     suffix = url_suffix if url_suffix in _RDF_EXTENSIONS else ".ttl"

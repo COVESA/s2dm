@@ -5,6 +5,32 @@ import requests
 
 from s2dm import log
 
+ACCESS_FAILURE_STATUS_CODES = frozenset({401, 403, 404})
+
+
+class DownloadSourceError(RuntimeError):
+    """A download failed because of the requested file.
+
+    The server rejected the URL, or the file exceeds the size limit.
+    """
+
+
+class DownloadUpstreamError(RuntimeError):
+    """A download failed because the server or the network failed."""
+
+
+def is_access_failure(error: requests.RequestException) -> bool:
+    """Check if the server rejected access to the requested URL.
+
+    Args:
+        error: The failed request's error.
+
+    Returns:
+        True when the reply status is 401, 403 or 404.
+    """
+    response = error.response
+    return response is not None and response.status_code in ACCESS_FAILURE_STATUS_CODES
+
 
 def download_url_to_path(
     url: str,
@@ -29,7 +55,8 @@ def download_url_to_path(
 
     Raises:
         FileExistsError: If the destination file exists and overwrite is false.
-        RuntimeError: If the download fails or the file exceeds the size limit.
+        DownloadSourceError: If the server rejects the URL or the file exceeds the size limit.
+        DownloadUpstreamError: If the download fails for any other reason.
     """
     if destination_path.exists() and not overwrite:
         raise FileExistsError(f"Destination path already exists: {destination_path}")
@@ -43,7 +70,7 @@ def download_url_to_path(
 
         content_length = response.headers.get("content-length")
         if content_length and int(content_length) > max_size_bytes:
-            raise RuntimeError(
+            raise DownloadSourceError(
                 f"{resource_label} file too large: {int(content_length) / 1024 / 1024:.1f} MB (max {max_size_mb} MB)"
             )
 
@@ -54,7 +81,10 @@ def download_url_to_path(
         return destination_path
 
     except requests.RequestException as e:
-        raise RuntimeError(f"Failed to download {resource_label} from {url}: {e}") from e
+        error_message = f"Failed to download {resource_label} from {url}: {e}"
+        if is_access_failure(e):
+            raise DownloadSourceError(error_message) from e
+        raise DownloadUpstreamError(error_message) from e
 
 
 def download_url_to_temp(url: str, suffix: str, resource_label: str, max_size_mb: int = 10) -> Path:
@@ -70,7 +100,8 @@ def download_url_to_temp(url: str, suffix: str, resource_label: str, max_size_mb
         Path to the downloaded temporary file.
 
     Raises:
-        RuntimeError: If the download fails or the file exceeds the size limit.
+        DownloadSourceError: If the server rejects the URL or the file exceeds the size limit.
+        DownloadUpstreamError: If the download fails for any other reason.
     """
     try:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:

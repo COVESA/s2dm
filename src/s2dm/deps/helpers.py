@@ -4,7 +4,6 @@ from typing import Literal
 
 import yaml
 from graphql import DocumentNode, ObjectTypeDefinitionNode, parse, print_ast
-from pydantic import ValidationError
 
 from s2dm.deps import DEPENDENCY_LOCK_FILENAME, clean_resolved_dependencies, resolve_dependencies
 from s2dm.deps.compose import (
@@ -266,7 +265,7 @@ def validate_cached_dependency_workspace(
 
     try:
         lock_file = DependencyLockFile.load(lock_path)
-    except ValidationError as error:
+    except ValueError as error:
         raise DependencyConfigError(str(error)) from error
 
     lock_entries_by_target = {
@@ -295,7 +294,7 @@ def get_dependency_status(workspace: Path) -> DependencyStatus:
 
     try:
         dependency_config = load_dependency_config(config_path)
-    except ValidationError:
+    except ValueError:
         return "invalid"
 
     lock_path = workspace / DEPENDENCY_LOCK_FILENAME

@@ -2,11 +2,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 import requests
 from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
 
 import s2dm.api.routes.deps as deps_route
+from s2dm.deps import DEPENDENCY_LOCK_FILENAME
+from s2dm.deps.helpers import get_dependency_identity_path
+from s2dm.deps.resolve.common import METADATA_FILENAME, VENDOR_DIRECTORY
 from tests.deps.helpers import create_archive
 
 DependenciesConfigPayloadFactory = Callable[..., dict[str, object]]
@@ -119,6 +123,121 @@ class TestDepsResolveRoute:
         data = response.json()
         assert data["error"] == "DependencySourceError"
         assert "Dependency source directory does not exist" in data["message"]
+
+    @pytest.mark.parametrize(
+        "metadata_text",
+        ["name: DemoDependency\nid: urn:test:demo\n", "name: [DemoDependency\n", "- DemoDependency\n"],
+        ids=["missing-version", "invalid-yaml", "list-root"],
+    )
+    def test_resolve_dependencies_invalid_source_metadata_returns_source_error(
+        self,
+        test_client: TestClient,
+        dependency_source_factory: DependencySourceFactory,
+        dependencies_config_payload_factory: DependenciesConfigPayloadFactory,
+        resolve_payload_factory: ResolvePayloadFactory,
+        metadata_text: str,
+    ) -> None:
+        source_directory = dependency_source_factory(
+            "source",
+            name="DemoDependency",
+            version="1.0.0",
+            schema="type Query { ping: String }\n",
+            metadata_id="urn:test:demo",
+        )
+        source_metadata_path = source_directory / METADATA_FILENAME
+        source_metadata_path.write_text(metadata_text, encoding="utf-8")
+        test_client.post(
+            "/api/v1/deps/config",
+            json=dependencies_config_payload_factory(
+                [source_directory.resolve()],
+                names=["DemoDependency"],
+                versions=["1.0.0"],
+            ),
+        )
+
+        response = test_client.post("/api/v1/deps/resolve", json=resolve_payload_factory())
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "DependencySourceError"
+
+    def test_resolve_dependencies_invalid_cached_metadata_returns_source_error(
+        self,
+        test_client: TestClient,
+        api_workspace: Path,
+        dependency_source_factory: DependencySourceFactory,
+        dependencies_config_payload_factory: DependenciesConfigPayloadFactory,
+        resolve_payload_factory: ResolvePayloadFactory,
+    ) -> None:
+        source_directory = dependency_source_factory(
+            "source",
+            name="DemoDependency",
+            version="1.0.0",
+            schema="type Query { ping: String }\n",
+            metadata_id="urn:test:demo",
+        )
+        test_client.post(
+            "/api/v1/deps/config",
+            json=dependencies_config_payload_factory(
+                [source_directory.resolve()],
+                names=["DemoDependency"],
+                versions=["1.0.0"],
+            ),
+        )
+        test_client.post("/api/v1/deps/resolve", json=resolve_payload_factory())
+        cached_metadata_path = api_workspace / VENDOR_DIRECTORY / "DemoDependency" / "1.0.0" / METADATA_FILENAME
+        cached_metadata_path.write_text("name: DemoDependency\nid: urn:test:demo\n", encoding="utf-8")
+
+        response = test_client.post("/api/v1/deps/resolve", json=resolve_payload_factory())
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "DependencySourceError"
+
+    def test_resolve_dependencies_invalid_lock_file_returns_validation_error(
+        self,
+        test_client: TestClient,
+        api_workspace: Path,
+        dependency_source_factory: DependencySourceFactory,
+        dependencies_config_payload_factory: DependenciesConfigPayloadFactory,
+        resolve_payload_factory: ResolvePayloadFactory,
+    ) -> None:
+        source_directory = dependency_source_factory(
+            "source",
+            name="DemoDependency",
+            version="1.0.0",
+            schema="type Query { ping: String }\n",
+            metadata_id="urn:test:demo",
+        )
+        test_client.post(
+            "/api/v1/deps/config",
+            json=dependencies_config_payload_factory(
+                [source_directory.resolve()],
+                names=["DemoDependency"],
+                versions=["1.0.0"],
+            ),
+        )
+        test_client.post("/api/v1/deps/resolve", json=resolve_payload_factory())
+        lock_path = api_workspace / DEPENDENCY_LOCK_FILENAME
+        lock_path.write_text("dependencies: invalid\n", encoding="utf-8")
+
+        response = test_client.post("/api/v1/deps/resolve", json=resolve_payload_factory())
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "ValidationError"
+
+    def test_resolve_dependencies_invalid_identities_file_returns_validation_error(
+        self,
+        test_client: TestClient,
+        api_workspace: Path,
+        resolve_payload_factory: ResolvePayloadFactory,
+    ) -> None:
+        identity_path = get_dependency_identity_path(api_workspace)
+        identity_path.parent.mkdir(parents=True, exist_ok=True)
+        identity_path.write_text("identities: invalid\n", encoding="utf-8")
+
+        response = test_client.post("/api/v1/deps/resolve", json=resolve_payload_factory())
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "ValidationError"
 
     def test_resolve_dependencies_archive_without_metadata_returns_artifact_error(
         self,

@@ -80,7 +80,8 @@ def download_schema_to_temp(url: str, max_size_mb: int = 10) -> Path:
         Path to temporary file containing schema
 
     Raises:
-        RuntimeError: If download fails or file exceeds size limit
+        DownloadSourceError: If the server rejects the URL or the file exceeds the size limit
+        DownloadUpstreamError: If the download fails for any other reason
     """
     return download_url_to_temp(url, suffix=".graphql", resource_label="Schema", max_size_mb=max_size_mb)
 

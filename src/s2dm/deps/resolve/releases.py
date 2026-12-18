@@ -5,7 +5,7 @@ from s2dm.deps.resolve.common import METADATA_FILENAME, SCHEMA_FILENAME
 from s2dm.deps.resolve.context import ResolverContext
 from s2dm.deps.resolve.extractors.factory import ExtractorFactory
 from s2dm.deps.resolve.providers.factory import ReleaseProviderFactory
-from s2dm.deps.resolve.resolve import build_dependency_schema
+from s2dm.deps.resolve.resolve import build_dependency_schema, load_dependency_metadata
 from s2dm.deps.resolve.resolvers.remote_resolver import RemoteResolver
 
 
@@ -58,13 +58,13 @@ def load_release(repository: str, tag: str, artifact: str, context: ResolverCont
 
     Raises:
         DependencyArtifactError: When the asset does not hold the expected files.
-        DependencySourceError: When the asset cannot be accessed, or the schema is not valid GraphQL.
+        DependencySourceError: When the asset cannot be accessed, the metadata file is not valid YAML or does
+            not match the dependency metadata model, or the schema is not valid GraphQL.
         DependencyUpstreamError: When the provider fails in any other way.
-        ValidationError: When ``metadata.yaml`` does not match the dependency metadata model.
     """
     resolver = RemoteResolver(context)
     resolved_source = resolver.resolve_release_asset(repository, tag, artifact)
-    metadata = DependencyMetadata.load(resolved_source.source.metadata_path)
+    metadata = load_dependency_metadata(resolved_source.source.metadata_path, f"Release '{tag}'")
     schema_path = resolved_source.source.schema_path
     build_dependency_schema(schema_path, metadata.name, metadata.version)
     schema_text = schema_path.read_text(encoding="utf-8")

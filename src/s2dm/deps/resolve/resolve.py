@@ -19,7 +19,7 @@ from s2dm.deps.models import (
 from s2dm.deps.naming import sanitize_prefix
 from s2dm.deps.resolve.common import DEPENDENCY_LOCK_FILENAME, METADATA_FILENAME, SCHEMA_FILENAME, VENDOR_DIRECTORY
 from s2dm.deps.resolve.context import ResolverContext
-from s2dm.deps.resolve.errors import DependencySourceError
+from s2dm.deps.resolve.errors import DependencyConfigError, DependencySourceError
 from s2dm.deps.resolve.factory import ResolverFactory
 
 
@@ -207,7 +207,10 @@ def _resolve_dependency(
     resolver = ResolverFactory.create_resolver(dependency, context)
     resolved_source = resolver.resolve(dependency)
 
-    metadata = DependencyMetadata.load(resolved_source.source.metadata_path)
+    metadata = load_dependency_metadata(
+        resolved_source.source.metadata_path,
+        f"Dependency '{dependency.name}/{dependency.version}'",
+    )
     if dependency.name != metadata.name:
         raise DependencySourceError(
             f"Dependency name mismatch for '{dependency.name}': metadata.yaml declares '{metadata.name}'"
@@ -254,7 +257,7 @@ def validate_cached_dependency(
             f"Cached dependency '{dependency.name}/{dependency.version}' is missing {METADATA_FILENAME}"
         )
 
-    metadata = DependencyMetadata.load(metadata_path)
+    metadata = load_dependency_metadata(metadata_path, f"Cached dependency '{dependency.name}/{dependency.version}'")
     if dependency.name != metadata.name:
         raise DependencySourceError(
             f"Cached dependency '{dependency.name}/{dependency.version}' metadata.yaml declares name '{metadata.name}'"
@@ -303,7 +306,10 @@ def _load_existing_lock_entries(lock_path: Path) -> dict[tuple[str, str], Resolv
     if not lock_path.exists():
         return {}
 
-    lock_file = DependencyLockFile.load(lock_path)
+    try:
+        lock_file = DependencyLockFile.load(lock_path)
+    except ValueError as error:
+        raise DependencyConfigError(str(error)) from error
     return {(dependency.name, dependency.version): dependency for dependency in lock_file.dependencies}
 
 
@@ -359,6 +365,26 @@ def build_dependency_schema(schema_path: Path, dependency_name: str, dependency_
         build_schema(schema_path.read_text(encoding="utf-8"))
     except GraphQLError:
         raise DependencySourceError(f"Dependency '{dependency_label}' schema is invalid: {schema_path}") from None
+
+
+def load_dependency_metadata(metadata_path: Path, source_label: str) -> DependencyMetadata:
+    """Load the metadata of a dependency.
+
+    Args:
+        metadata_path: The path of the metadata file.
+        source_label: The label of the metadata's source, for the error message.
+
+    Returns:
+        The dependency metadata.
+
+    Raises:
+        DependencySourceError: When the metadata file is not valid YAML or does not match the dependency
+            metadata model.
+    """
+    try:
+        return DependencyMetadata.load(metadata_path)
+    except ValueError as error:
+        raise DependencySourceError(f"{source_label} {METADATA_FILENAME} is invalid: {error}") from error
 
 
 def _sha256_for_file(path: Path) -> str:

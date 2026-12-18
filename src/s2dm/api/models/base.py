@@ -58,7 +58,6 @@ SchemaInput = BaseInput | FileContentInput | UrlInput | SchemaReferenceInput
 ErrorCode: TypeAlias = Literal[
     "BadRequest",
     "FileNotFound",
-    "RuntimeError",
     "ValidationError",
     "GraphQLSyntaxError",
     "GraphQLError",
@@ -66,6 +65,8 @@ ErrorCode: TypeAlias = Literal[
     "DependencySourceError",
     "DependencyArtifactError",
     "DependencyUpstreamError",
+    "DownloadSourceError",
+    "DownloadUpstreamError",
     "ServerError",
 ]
 

@@ -1,6 +1,8 @@
 """S2DM Export REST API application."""
 
-from fastapi import FastAPI, Request
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -30,6 +32,7 @@ from s2dm.deps.resolve.errors import (
     DependencySourceError,
     DependencyUpstreamError,
 )
+from s2dm.utils.download import DownloadSourceError, DownloadUpstreamError
 
 app = FastAPI(
     title="S2DM Export API",
@@ -39,6 +42,32 @@ app = FastAPI(
     redoc_url="/api/v1/redoc",
     openapi_url="/api/v1/capabilities",
 )
+
+
+@app.middleware("http")
+async def unexpected_error_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Handle unexpected errors.
+
+    The middleware is registered before the CORS middleware. The CORS middleware wraps it.
+    The 500 reply therefore carries the CORS headers.
+
+    Args:
+        request: The incoming request.
+        call_next: The next handler in the stack.
+
+    Returns:
+        The reply of the next handler, or a 500 reply when that handler raises.
+    """
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        error_response = ErrorResponse(error="ServerError", message="An internal server error occurred", details=None)
+        log.error(f"Unhandled exception: {exc}", exc_info=True)
+        return JSONResponse(status_code=500, content=error_response.model_dump())
+
 
 # FIXME: In production, CORS should be configured more restrictively to allow only trusted origins.
 app.add_middleware(
@@ -85,14 +114,6 @@ def file_not_found_handler(request: Request, exc: FileNotFoundError) -> JSONResp
     """Handle file not found errors."""
     error_response = ErrorResponse(error="FileNotFound", message="Requested file not found", details=None)
     log.warning(f"File not found: {exc}")
-    return JSONResponse(status_code=400, content=error_response.model_dump())
-
-
-@app.exception_handler(RuntimeError)
-def runtime_error_handler(request: Request, exc: RuntimeError) -> JSONResponse:
-    """Handle runtime errors (e.g., URL download failures)."""
-    error_response = ErrorResponse(error="RuntimeError", message="A runtime error occurred", details=None)
-    log.warning(f"Runtime error: {exc}")
     return JSONResponse(status_code=400, content=error_response.model_dump())
 
 
@@ -162,12 +183,20 @@ def dependency_upstream_error_handler(_request: Request, exc: DependencyUpstream
     return JSONResponse(status_code=502, content=error_response.model_dump())
 
 
-@app.exception_handler(Exception)
-def general_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Handle unexpected errors."""
-    error_response = ErrorResponse(error="ServerError", message="An internal server error occurred", details=None)
-    log.error(f"Unhandled exception: {exc}", exc_info=True)
-    return JSONResponse(status_code=500, content=error_response.model_dump())
+@app.exception_handler(DownloadSourceError)
+def download_source_error_handler(_request: Request, exc: DownloadSourceError) -> JSONResponse:
+    """Handle user-fixable download errors."""
+    error_response = ErrorResponse(error="DownloadSourceError", message=str(exc), details=None)
+    log.warning(f"Download source error: {exc}")
+    return JSONResponse(status_code=422, content=error_response.model_dump())
+
+
+@app.exception_handler(DownloadUpstreamError)
+def download_upstream_error_handler(_request: Request, exc: DownloadUpstreamError) -> JSONResponse:
+    """Handle download errors caused by the server or the network."""
+    error_response = ErrorResponse(error="DownloadUpstreamError", message=str(exc), details=None)
+    log.warning(f"Download upstream error: {exc}")
+    return JSONResponse(status_code=502, content=error_response.model_dump())
 
 
 @app.get("/api/v1/health")

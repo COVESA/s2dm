@@ -17,6 +17,7 @@ INVALID_SCHEMA_TEXT = "type Query {\n"
 RELEASE_TAG = "v1.0.0"
 PUBLISH_ARCHIVE_NAME = "release.tar.gz"
 PUBLISH_ARCHIVE_URL = f"{REPOSITORY_URL}/releases/download/{RELEASE_TAG}/{PUBLISH_ARCHIVE_NAME}"
+PUBLISH_METADATA = {"name": "Vehicle", "id": "urn:test:vehicle", "version": RELEASE_TAG}
 
 
 @pytest.fixture(autouse=True)
@@ -33,16 +34,16 @@ def _add_tar_member(tar_file: tarfile.TarFile, member_name: str, content: str) -
     tar_file.addfile(member_info, content_stream)
 
 
-def _build_publish_archive(schema_text: str = SCHEMA_TEXT, include_metadata: bool = True) -> bytes:
+def _build_publish_archive(
+    schema_text: str = SCHEMA_TEXT,
+    metadata: dict[str, str] | None = PUBLISH_METADATA,
+) -> bytes:
     archive_buffer = BytesIO()
-    metadata_text = yaml.safe_dump(
-        {"name": "Vehicle", "id": "urn:test:vehicle", "version": RELEASE_TAG},
-        sort_keys=False,
-    )
     with tarfile.open(fileobj=archive_buffer, mode="w:gz") as tar_file:
         _add_tar_member(tar_file, "graphql/schema.graphql", schema_text)
         _add_tar_member(tar_file, "registry/history/Vehicle_v1.0.graphql", SCHEMA_TEXT)
-        if include_metadata:
+        if metadata is not None:
+            metadata_text = yaml.safe_dump(metadata, sort_keys=False)
             _add_tar_member(tar_file, "metadata.yaml", metadata_text)
     return archive_buffer.getvalue()
 
@@ -131,12 +132,20 @@ class TestDepsReleasesRoute:
         assert (api_workspace / "schemas" / f"{data['schema_id']}.graphql").is_file()
 
     def test_load_release_returns_artifact_error_for_archive_without_metadata(self, test_client: TestClient) -> None:
-        archive_bytes = _build_publish_archive(include_metadata=False)
+        archive_bytes = _build_publish_archive(metadata=None)
 
         response = _load_release(test_client, archive_bytes)
 
         assert response.status_code == 422
         assert response.json()["error"] == "DependencyArtifactError"
+
+    def test_load_release_returns_source_error_for_metadata_without_version(self, test_client: TestClient) -> None:
+        archive_bytes = _build_publish_archive(metadata={"name": "Vehicle", "id": "urn:test:vehicle"})
+
+        response = _load_release(test_client, archive_bytes)
+
+        assert response.status_code == 422
+        assert response.json()["error"] == "DependencySourceError"
 
     def test_load_release_returns_source_error_for_invalid_schema(self, test_client: TestClient) -> None:
         archive_bytes = _build_publish_archive(schema_text=INVALID_SCHEMA_TEXT)
