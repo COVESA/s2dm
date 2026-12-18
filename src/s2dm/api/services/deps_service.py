@@ -137,7 +137,7 @@ def resolve_api_dependencies(clean: bool) -> list[str]:
     return warnings
 
 
-def build_api_dependencies(auto_prefix: bool, preserve_query_type: bool) -> str:
+def build_api_dependencies(auto_prefix: bool, preserve_query_type: bool, merge_shared_definitions: bool) -> str:
     """Compose vendored dependency schemas in the API-managed workspace."""
     api_workspace = get_api_workspace()
     dependency_config = _load_stored_dependency_config(api_workspace)
@@ -149,7 +149,11 @@ def build_api_dependencies(auto_prefix: bool, preserve_query_type: bool) -> str:
         vendor_root,
     )
     try:
-        schema_paths = prepare_dependency_schemas_for_composition(dependency_schema_inputs, auto_prefix)
+        schema_paths = prepare_dependency_schemas_for_composition(
+            dependency_schema_inputs,
+            auto_prefix,
+            merge_shared_definitions=merge_shared_definitions,
+        )
     except DependencyCompositionError as error:
         raise ResponseError(
             format_error_list("Dependency build failed due to conflicting definitions", list(error.messages))

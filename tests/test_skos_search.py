@@ -201,9 +201,9 @@ class TestSKOSSearchService:
 
         assert result == 0
         warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-        assert any(
-            "not_a_number" in m and "0" in m and "no results" in m for m in warnings
-        ), f"Expected a parse-failure warning naming the bad value, got: {warnings}"
+        assert any("not_a_number" in m and "0" in m and "no results" in m for m in warnings), (
+            f"Expected a parse-failure warning naming the bad value, got: {warnings}"
+        )
 
     def test_parse_limit_warns_on_negative_int(
         self, search_service: SKOSSearchService, caplog: pytest.LogCaptureFixture
@@ -216,9 +216,9 @@ class TestSKOSSearchService:
 
         assert result == 0
         warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-        assert any(
-            "negative" in m.lower() and "no results" in m for m in warnings
-        ), f"Expected a 'negative' warning, got: {warnings}"
+        assert any("negative" in m.lower() and "no results" in m for m in warnings), (
+            f"Expected a 'negative' warning, got: {warnings}"
+        )
 
     def test_parse_limit_does_not_warn_on_zero(
         self, search_service: SKOSSearchService, caplog: pytest.LogCaptureFixture

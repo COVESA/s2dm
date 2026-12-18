@@ -92,6 +92,10 @@ class BuildDependenciesRequest(BaseModel):
         default=False,
         description="Whether to keep the composed Query type in the output instead of omitting it",
     )
+    merge_shared_definitions: bool = Field(
+        default=False,
+        description="Whether to merge compatible shared definitions by selecting the most complete declaration",
+    )
 
 
 class DependenciesApiResponse(BaseModel):

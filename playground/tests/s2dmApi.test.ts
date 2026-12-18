@@ -79,7 +79,7 @@ afterAll(() => {
 	server.close();
 });
 
-test("schema validation sends the schemas as JSON and returns the API's reply", async () => {
+test("schema validation sends the schemas and options as JSON and returns the API's reply", async () => {
 	const reply: ValidateSchemaResponse = {
 		result: ["type Vehicle { speed: Float }"],
 		schema_id: "schema-1",
@@ -91,7 +91,7 @@ test("schema validation sends the schemas as JSON and returns the API's reply", 
 			const body = await request.json();
 			const isExpectedRequest =
 				contentType === "application/json" &&
-				isDeepStrictEqual(body, { schemas });
+				isDeepStrictEqual(body, { schemas, merge_shared_definitions: true });
 			if (!isExpectedRequest) {
 				const badRequestReply: ApiErrorReply = {
 					error: "BadRequest",
@@ -106,7 +106,7 @@ test("schema validation sends the schemas as JSON and returns the API's reply", 
 	);
 	server.use(validationHandler);
 
-	const validation = await validateSchemas(schemas);
+	const validation = await validateSchemas(schemas, true);
 
 	expect(validation).toEqual(reply);
 });
@@ -176,7 +176,7 @@ test("an error reply shows the API's message", async () => {
 	);
 	server.use(rejectingValidationHandler);
 
-	const validation = validateSchemas(schemas);
+	const validation = validateSchemas(schemas, false);
 
 	await expect(validation).rejects.toHaveProperty(
 		"message",
@@ -191,7 +191,7 @@ test("a reply slower than the timeout shows a timeout message", async () => {
 	});
 	server.use(slowValidationHandler);
 
-	const validation = validateSchemas(schemas);
+	const validation = validateSchemas(schemas, false);
 
 	await expect(validation).rejects.toHaveProperty(
 		"message",
@@ -205,7 +205,7 @@ test("an unreachable API shows a connection message", async () => {
 	);
 	server.use(unreachableHandler);
 
-	const validation = validateSchemas(schemas);
+	const validation = validateSchemas(schemas, false);
 
 	await expect(validation).rejects.toHaveProperty(
 		"message",
@@ -220,7 +220,7 @@ test("an error reply without a message shows a generic message", async () => {
 	);
 	server.use(badGatewayHandler);
 
-	const validation = validateSchemas(schemas);
+	const validation = validateSchemas(schemas, false);
 
 	await expect(validation).rejects.toHaveProperty(
 		"message",
@@ -290,7 +290,7 @@ test("composing the dependencies returns the composed schema", async () => {
 	);
 	server.use(composedHandler);
 
-	const composedSchema = await composeDependencies(false, false);
+	const composedSchema = await composeDependencies(false, false, false);
 
 	expect(composedSchema).toBe("type Vehicle { speed: Float }");
 });
@@ -302,9 +302,42 @@ test("composing without a result returns an empty schema", async () => {
 	);
 	server.use(emptyComposedHandler);
 
-	const composedSchema = await composeDependencies(false, false);
+	const composedSchema = await composeDependencies(false, false, false);
 
 	expect(composedSchema).toBe("");
+});
+
+test("composing the dependencies sends the build options as JSON", async () => {
+	const reply: ExportResponse = {
+		result: ["type Vehicle { speed: Float }"],
+		metadata: { result_format: "graphql" },
+	};
+	const composedHandler = http.post(
+		COMPOSE_DEPENDENCIES_URL,
+		async ({ request }) => {
+			const body = await request.json();
+			const isExpectedRequest = isDeepStrictEqual(body, {
+				auto_prefix: false,
+				preserve_query_type: false,
+				merge_shared_definitions: true,
+			});
+			if (!isExpectedRequest) {
+				const badRequestReply: ApiErrorReply = {
+					error: "BadRequest",
+					message: "Request contains missing fields or incorrect types",
+					details: { validation_errors: [] },
+				};
+				return HttpResponse.json(badRequestReply, { status: 400 });
+			}
+
+			return HttpResponse.json(reply);
+		},
+	);
+	server.use(composedHandler);
+
+	const composedSchema = await composeDependencies(false, false, true);
+
+	expect(composedSchema).toBe("type Vehicle { speed: Float }");
 });
 
 test("a failed export shows the API's message", async () => {

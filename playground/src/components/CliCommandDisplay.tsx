@@ -10,6 +10,7 @@ import {
 import { useAppSelector } from "@/store/hooks";
 import {
 	selectIncludeBuiltDependencies,
+	selectMergeSharedDefinitions,
 	selectSourceFiles,
 } from "@/store/schema/schemaSlice";
 import { selectAppliedSelectionQuery } from "@/store/selection/selectionSlice";
@@ -25,6 +26,7 @@ export function CliCommandDisplay(props: CliCommandDisplayProps) {
 	const includeBuiltDependencies = useAppSelector(
 		selectIncludeBuiltDependencies,
 	);
+	const mergeSharedDefinitions = useAppSelector(selectMergeSharedDefinitions);
 	const hasComposedDependenciesSchema = useAppSelector(
 		selectHasComposedDependenciesSchema,
 	);
@@ -66,7 +68,11 @@ export function CliCommandDisplay(props: CliCommandDisplayProps) {
 			hasBuiltDependenciesSchema,
 		);
 	} else if (props.type === "compose") {
-		command = buildComposeCommand(schemas, hasBuiltDependenciesSchema);
+		command = buildComposeCommand(
+			schemas,
+			hasBuiltDependenciesSchema,
+			mergeSharedDefinitions,
+		);
 	}
 
 	const handleCopy = async () => {

@@ -244,6 +244,93 @@ class TestDepsBuildRoute:
         assert "vehicle: body_Vehicle" in composed_schema
         assert "vehicle: powertrain_Vehicle" in composed_schema
 
+    def test_build_dependencies_directive_superset_without_merge_shared_definitions_returns_422(
+        self,
+        test_client: TestClient,
+        dependency_source_factory: DependencySourceFactory,
+        dependencies_config_payload_factory: DependenciesConfigPayloadFactory,
+    ) -> None:
+        body_source_directory = dependency_source_factory(
+            "body-source",
+            name="BodyModel",
+            version="1.0.0",
+            schema=(
+                "directive @metadata(comment: String) on FIELD_DEFINITION\n"
+                'type BodyCatalog { vin: String @metadata(comment: "base") }\n'
+            ),
+            metadata_id="urn:test:body",
+        )
+        powertrain_source_directory = dependency_source_factory(
+            "powertrain-source",
+            name="PowertrainModel",
+            version="2.0.0",
+            schema=(
+                "directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT\n"
+                "type PowertrainCatalog { speed: Float }\n"
+            ),
+            metadata_id="urn:test:powertrain",
+        )
+        test_client.post(
+            "/api/v1/deps/config",
+            json=dependencies_config_payload_factory(
+                [body_source_directory.resolve(), powertrain_source_directory.resolve()],
+                names=["BodyModel", "PowertrainModel"],
+                versions=["1.0.0", "2.0.0"],
+            ),
+        )
+        test_client.post("/api/v1/deps/resolve", json={"clean": False})
+
+        response = test_client.post("/api/v1/deps/build", json={"auto_prefix": False})
+
+        assert response.status_code == 422
+        data = response.json()
+        assert data["error"] == "ValidationError"
+
+    def test_build_dependencies_directive_superset_with_merge_shared_definitions_returns_composed_schema(
+        self,
+        test_client: TestClient,
+        dependency_source_factory: DependencySourceFactory,
+        dependencies_config_payload_factory: DependenciesConfigPayloadFactory,
+    ) -> None:
+        body_source_directory = dependency_source_factory(
+            "body-source",
+            name="BodyModel",
+            version="1.0.0",
+            schema=(
+                "directive @metadata(comment: String) on FIELD_DEFINITION\n"
+                'type BodyCatalog { vin: String @metadata(comment: "base") }\n'
+            ),
+            metadata_id="urn:test:body",
+        )
+        powertrain_source_directory = dependency_source_factory(
+            "powertrain-source",
+            name="PowertrainModel",
+            version="2.0.0",
+            schema=(
+                "directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT\n"
+                "type PowertrainCatalog { speed: Float }\n"
+            ),
+            metadata_id="urn:test:powertrain",
+        )
+        test_client.post(
+            "/api/v1/deps/config",
+            json=dependencies_config_payload_factory(
+                [body_source_directory.resolve(), powertrain_source_directory.resolve()],
+                names=["BodyModel", "PowertrainModel"],
+                versions=["1.0.0", "2.0.0"],
+            ),
+        )
+        test_client.post("/api/v1/deps/resolve", json={"clean": False})
+
+        response = test_client.post(
+            "/api/v1/deps/build",
+            json={"auto_prefix": False, "merge_shared_definitions": True},
+        )
+
+        assert response.status_code == 200
+        composed_schema = response.json()["result"][0]
+        assert "directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT" in composed_schema
+
     def test_build_dependencies_with_lock_mismatch_returns_422(
         self,
         test_client: TestClient,

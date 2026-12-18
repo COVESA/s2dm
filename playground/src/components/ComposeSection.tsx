@@ -1,4 +1,3 @@
-import type { CheckedState } from "@radix-ui/react-checkbox";
 import { Button } from "@shared-ui/components/button";
 import { Layers } from "lucide-react";
 import { useId } from "react";
@@ -12,13 +11,16 @@ import { selectExploringDependencyId } from "@/store/exploration/explorationSlic
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
 	selectIncludeBuiltDependencies,
+	selectMergeSharedDefinitions,
 	selectSourceFiles,
 	setIncludeBuiltDependencies,
+	setMergeSharedDefinitions,
 } from "@/store/schema/schemaSlice";
 import {
 	selectIsValidating,
 	validateAndCompose,
 } from "@/store/validation/validationSlice";
+import { createCheckedChangeHandler } from "@/utils/createCheckedChangeHandler";
 
 /**
  * The "Compose and Validate" icon button and its options button.
@@ -31,6 +33,7 @@ export function ComposeActions() {
 	const includeBuiltDependencies = useAppSelector(
 		selectIncludeBuiltDependencies,
 	);
+	const mergeSharedDefinitions = useAppSelector(selectMergeSharedDefinitions);
 	const isValidating = useAppSelector(selectIsValidating);
 	const exploringDependencyId = useAppSelector(selectExploringDependencyId);
 	const isExploringDependency = exploringDependencyId !== null;
@@ -40,10 +43,14 @@ export function ComposeActions() {
 		dispatch(validateAndCompose());
 	};
 
-	const handleIncludeBuiltDependenciesChange = (checked: CheckedState) => {
-		const includeAction = setIncludeBuiltDependencies(checked === true);
-		dispatch(includeAction);
-	};
+	const handleIncludeBuiltDependenciesChange = createCheckedChangeHandler(
+		dispatch,
+		setIncludeBuiltDependencies,
+	);
+	const handleMergeSharedDefinitionsChange = createCheckedChangeHandler(
+		dispatch,
+		setMergeSharedDefinitions,
+	);
 
 	let includeBuiltDependenciesTitle: string | undefined;
 	if (!hasBuiltDependenciesSchema) {
@@ -59,6 +66,14 @@ export function ComposeActions() {
 			checked: includeBuiltDependencies,
 			disabled: !hasBuiltDependenciesSchema,
 			onCheckedChange: handleIncludeBuiltDependenciesChange,
+		},
+		{
+			id: `${idPrefix}-merge-shared-definitions`,
+			label: "Merge shared definitions",
+			title:
+				"Keep the most complete declaration of shared directives, scalars and enums",
+			checked: mergeSharedDefinitions,
+			onCheckedChange: handleMergeSharedDefinitionsChange,
 		},
 	];
 

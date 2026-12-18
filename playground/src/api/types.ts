@@ -39,7 +39,7 @@ export type SchemaInput =
 	| SchemaReference;
 export type QueryInput = ContentInput;
 
-type SchemasRequest = {
+export type SchemasRequest = {
 	schemas: SchemaInput[];
 };
 
@@ -136,7 +136,9 @@ export type ExportResponse = {
 	metadata?: ResponseMetadata;
 };
 
-export type ValidateSchemaRequest = SchemasRequest;
+export type ValidateSchemaRequest = SchemasRequest & {
+	merge_shared_definitions: boolean;
+};
 
 type InstanceTagField = {
 	dimensions: Record<string, string[]>;

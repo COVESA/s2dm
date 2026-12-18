@@ -101,9 +101,7 @@ class SKOSSearchService:
                 return 0
             return limit_int
         if limit < 0:
-            log.warning(
-                f"Limit value {limit} is negative; treating as 0 (no results)."
-            )
+            log.warning(f"Limit value {limit} is negative; treating as 0 (no results).")
             return 0
         return limit
 

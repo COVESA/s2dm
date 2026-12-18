@@ -42,6 +42,20 @@ enum Side {
 }
 """
 
+BASE_METADATA_DIRECTIVE_SCHEMA = """
+directive @metadata(comment: String) on FIELD_DEFINITION
+
+type Query { vehicle: Vehicle }
+
+type Vehicle { vin: String @metadata(comment: "base") }
+"""
+
+SUPERSET_METADATA_DIRECTIVE_SCHEMA = """
+directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT
+
+type ServiceRecord { servicedAt: String }
+"""
+
 
 class TestSchemaFilterRoute:
     """Test /api/v1/schema/filter route behavior."""
@@ -210,6 +224,41 @@ class TestSchemaValidateRoute:
         data = response.json()
         assert data["metadata"]["result_format"] == "graphql"
         assert 'type Vehicle @reference(source: "vehicle.graphql")' in data["result"][0]
+
+    def test_validate_schema_directive_superset_without_merge_shared_definitions_returns_422(
+        self, test_client: TestClient
+    ) -> None:
+        """Differing directive declarations conflict when shared definitions are not merged."""
+        response = test_client.post(
+            "/api/v1/schema/validate",
+            json={
+                "schemas": [
+                    {"type": "content", "content": BASE_METADATA_DIRECTIVE_SCHEMA},
+                    {"type": "content", "content": SUPERSET_METADATA_DIRECTIVE_SCHEMA},
+                ],
+            },
+        )
+
+        assert response.status_code == 422
+        data = response.json()
+        assert data["error"] == "ValidationError"
+
+    def test_validate_schema_directive_superset_with_merge_shared_definitions(self, test_client: TestClient) -> None:
+        """Merging shared definitions keeps the directive declaration that is a superset of the others."""
+        response = test_client.post(
+            "/api/v1/schema/validate",
+            json={
+                "schemas": [
+                    {"type": "content", "content": BASE_METADATA_DIRECTIVE_SCHEMA},
+                    {"type": "content", "content": SUPERSET_METADATA_DIRECTIVE_SCHEMA},
+                ],
+                "merge_shared_definitions": True,
+            },
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "directive @metadata(comment: String, source: String) on FIELD_DEFINITION | OBJECT" in data["result"][0]
 
 
 class TestSchemaInstanceTagsRoute:

@@ -3,7 +3,10 @@ import createSagaMiddleware from "redux-saga";
 import { describe, expect, it, vi } from "vitest";
 import type { ValidateSchemaResponse } from "@/api/types";
 import composeReducer from "@/store/deps/compose/composeSlice";
-import schemaReducer, { setSourceFiles } from "@/store/schema/schemaSlice";
+import schemaReducer, {
+	setMergeSharedDefinitions,
+	setSourceFiles,
+} from "@/store/schema/schemaSlice";
 import { validationSaga } from "@/store/validation/validationSaga";
 import validationReducer, {
 	validateAndCompose,
@@ -87,6 +90,32 @@ describe("validationSaga", () => {
 		await vi.waitFor(() => {
 			const composedFilePaths = store.getState().schema.composedFilePaths;
 			expect(composedFilePaths).toEqual([]);
+		});
+	});
+
+	it("sends the merge shared definitions option with the compose", async () => {
+		const response: ValidateSchemaResponse = {
+			result: ["type Vehicle { speed: Float }"],
+			schema_id: "composed-schema",
+		};
+		fakeValidation.validateSchemas.mockResolvedValueOnce(response);
+		const files: ImportedFile[] = [
+			{ name: "a.graphql", path: "spec/a.graphql", type: "file", content: "" },
+		];
+		const store = createComposeStore();
+		const filesAction = setSourceFiles(files);
+		const mergeAction = setMergeSharedDefinitions(true);
+		const composeAction = validateAndCompose();
+
+		store.dispatch(filesAction);
+		store.dispatch(mergeAction);
+		store.dispatch(composeAction);
+
+		await vi.waitFor(() => {
+			expect(fakeValidation.validateSchemas).toHaveBeenLastCalledWith(
+				expect.any(Array),
+				true,
+			);
 		});
 	});
 });
